@@ -61,7 +61,10 @@ body::before {
   position: fixed;
   inset: calc(-2 * var(--wp-blur, 0px));
   background: center / cover no-repeat;
-  filter: blur(var(--wp-blur, 0px));
+  /* kept as a layer of its own, and with a filter only when there is a blur: a tablet otherwise drops its picture for a
+     frame after the page switcher closes, and the page flashes black */
+  filter: var(--wp-filter, none);
+  will-change: transform;
   pointer-events: none;
 }
 #wallpaper::after { content: ""; position: absolute; inset: 0; background: rgba(0, 0, 0, var(--wp-dim, .45)); }
@@ -94,6 +97,9 @@ button { font: inherit; color: inherit; background: none; border: 0; }
   overscroll-behavior-x: none;
 }
 #pager::-webkit-scrollbar { display: none; }
+/* pages slide sideways only. A swipe up must start no scroll of the browser's own: it would go to the row of cards the
+   swipe uncovers, and slide it one card along */
+#pager { touch-action: pan-x; }
 #pager { transition: opacity .32s ease, filter .32s ease; }
 #pager.fade { opacity: 0; filter: blur(8px); }
 .page {
@@ -259,12 +265,16 @@ body.night #pagePauseOverlay { display: none; }
 #ptitle.on { opacity: 1; transform: translate(-50%, 0); }
 
 #overview { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 15; background: #06080b; transition: opacity .14s linear; }
-/* being made behind a page that is still gliding into a card */
-#overview.ov-pending { opacity: 0; pointer-events: none; transition: none; }
+/* closed, it stays laid out behind the pages with its cards ready. Hidden by opacity (a change of visibility restyles
+   every element inside, which made the switcher slow to open), and not quite 0, so the cards stay painted */
+#overview[hidden] { display: block !important; opacity: .001; z-index: -1; transition: none; }
+/* opened by a swipe up: opaque at once, as its current card covers the screen exactly like the page did */
+#overview.ov-rising { transition: none; }
+#overview.ov-rising .ov-tile.on .ov-name { visibility: hidden; }
 #overview.ov-leaving .ov-head, #overview.ov-leaving .ov-name { opacity: 0; transition: opacity .15s; }
-/* while a page is being swiped up */
-body.lifting #pager { transform-origin: 50% 50%; will-change: transform; }
-body.lifting #dots, body.lifting #ptitle { opacity: 0; }
+/* a chosen card has filled the screen: first its page is drawn under it, then it fades into the page */
+#overview.ov-arriving { opacity: .99; transition: none; }
+#overview.ov-revealing { opacity: .001; pointer-events: none; transition: opacity .16s linear; }
 .ov-head { position: absolute; top: 12px; left: var(--pad-l); right: var(--pad-r); z-index: 1; font-size: 15px; font-weight: 700; display: flex; align-items: baseline; gap: 4px; }
 .ov-head small { font-size: 11.5px; font-weight: 400; color: var(--muted); margin-left: 8px; }
 #ovGrid {
@@ -283,13 +293,19 @@ body.lifting #dots, body.lifting #ptitle { opacity: 0; }
 .ov-tile:not(:last-child) { margin-right: calc(var(--ov-w) * -.5); }
 .ov-shot {
   position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 22px; background: #0b0e12; text-align: initial;
-  border: 1px solid var(--line); contain: strict; will-change: transform; pointer-events: auto;
+  border: 1px solid var(--line); contain: strict; will-change: transform, scale, translate; pointer-events: auto;
 }
 /* the cards behind are darker */
 .ov-dim { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 3; background: #000; opacity: 0; will-change: opacity; pointer-events: none; }
-.ov-name { will-change: opacity; }
-body.switching #pager { visibility: hidden; }
+.ov-tile, .ov-head, .ov-name { will-change: opacity; }
 .ov-shot > .page { position: absolute; top: 0; left: 0; transform-origin: 0 0; pointer-events: none; }
+/* each card carries the wallpaper the pages lie on, so a card growing to full screen is already the page */
+body.has-wallpaper .ov-shot::before {
+  content: ''; position: absolute; top: calc(-1 * var(--wp-blur, 0px)); right: calc(-1 * var(--wp-blur, 0px)); bottom: calc(-1 * var(--wp-blur, 0px)); left: calc(-1 * var(--wp-blur, 0px));
+  background: linear-gradient(rgba(0, 0, 0, var(--wp-dim, .45)), rgba(0, 0, 0, var(--wp-dim, .45))), var(--wp-image) center / cover no-repeat;
+  filter: var(--wp-card-filter, none);
+}
+.ov-shot > .ov-map, .ov-shot > .page { z-index: 1; }
 /* a copy is a still picture: nothing in it moves, and it paints without the costly effects */
 .ov-shot > .page * { animation: none !important; transition: none !important; box-shadow: none !important; filter: none !important; backdrop-filter: none !important; }
 .ov-blank { width: 100%; height: 100%; background: rgba(255, 255, 255, .05); border-radius: 10px; }
