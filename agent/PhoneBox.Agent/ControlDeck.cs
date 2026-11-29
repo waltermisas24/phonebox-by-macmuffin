@@ -92,17 +92,26 @@ public sealed partial class ControlDeck : BackgroundService
         if (!audio.Available || audio.Sessions.Count == 0) return audio;
         var defaultOutput = audio.Defaults?.GetValueOrDefault("output:1");
         var sessions = audio.Sessions
-            .Where(s => s.Active || s.Pid == 0)
-            .GroupBy(ApplicationKey, StringComparer.Ordinal)
+            .GroupBy(RowKey, StringComparer.Ordinal)
             .Select(group =>
             {
-                var representative = group.FirstOrDefault(s => s.DeviceId == defaultOutput) ?? group.First();
+                // quiet applications are listed too; the shown level is the one of the session that is playing, if any
+                var representative = group.OrderByDescending(s => s.Active)
+                    .ThenByDescending(s => s.DeviceId == defaultOutput).First();
+                // one program under several names ("Spotify", "Spotify - …") takes the shortest, and is addressed by
+                // its process so that a change reaches all of them
+                var names = group.Select(ApplicationKey).Distinct(StringComparer.Ordinal).ToArray();
                 return representative with
                 {
-                    Id = "application:" + group.Key,
+                    Id = "application:" + (names.Length == 1 ? names[0] : representative.ProcessName!.ToLowerInvariant()),
+                    Name = group.Select(s => s.Name).OrderBy(n => n.Length).First(),
                     Peak = group.Max(s => s.Peak),
+                    Active = group.Any(s => s.Active),
                 };
             })
+            // by name, system sounds last: a row must not move under the finger when an application starts or stops playing
+            .OrderBy(s => s.Pid == 0)
+            .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         return audio with { Sessions = sessions };
     }
@@ -113,6 +122,13 @@ public sealed partial class ControlDeck : BackgroundService
             return "session:" + session.Id;
         return name.ToLowerInvariant();
     }
+    // programs that run other applications' windows: sharing one of these does not make two sessions the same application
+    private static readonly HashSet<string> HostProcesses = new(StringComparer.OrdinalIgnoreCase)
+        { "msedgewebview2", "ApplicationFrameHost", "java", "javaw", "python", "pythonw", "electron", "rundll32", "dllhost", "svchost" };
+    private static string RowKey(DeckSession session) =>
+        session.Pid == 0 || string.IsNullOrWhiteSpace(session.ProcessName) || HostProcesses.Contains(session.ProcessName)
+            ? "name:" + ApplicationKey(session)
+            : "process:" + session.ProcessName.ToLowerInvariant();
     private static bool MatchesApplication(DeckSession session, string value) =>
         ApplicationKey(session).Equals(value, StringComparison.OrdinalIgnoreCase)
         || session.Name.Equals(value, StringComparison.OrdinalIgnoreCase)

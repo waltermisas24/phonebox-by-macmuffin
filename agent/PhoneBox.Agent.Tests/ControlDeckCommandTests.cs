@@ -99,19 +99,43 @@ public sealed class ControlDeckCommandTests
         Assert.Equal(100,chrome.GetProperty("Volume").GetInt32());
     }
     [Fact]
-    public async Task SnapshotHidesInactiveSessionsButGroupedWritesStillReachThem()
+    public async Task SnapshotListsQuietApplicationsAndShowsThePlayingLevel()
     {
         using var f=new Fixture();
         f.Native.Sessions=
         [
-            new("active","Friendly app",10,"speaker",100,false,0,"rawapp",true),
+            new("system","System sounds",0,"speaker",70,false,0),
+            new("quiet","Quiet app",11,"speaker",25,false,0,"quiet",false),
             new("inactive","Friendly app",10,"headset",40,false,0,"rawapp",false),
+            new("active","Friendly app",10,"speaker",100,false,0,"rawapp",true),
         ];
         var json=System.Text.Json.JsonSerializer.Serialize(await f.Deck.Snapshot(default));
         using var document=System.Text.Json.JsonDocument.Parse(json);
-        Assert.Single(document.RootElement.GetProperty("audio").GetProperty("Sessions").EnumerateArray());
+        var sessions=document.RootElement.GetProperty("audio").GetProperty("Sessions").EnumerateArray().ToArray();
+        Assert.Equal(["application:friendly app","application:quiet app","application:system sounds"],
+            sessions.Select(s=>s.GetProperty("Id").GetString()));
+        Assert.Equal(100,sessions[0].GetProperty("Volume").GetInt32());
         Assert.True((await f.Act("session","application:friendly app",55)).Ok);
-        Assert.Equal(["session:active","session:inactive"],f.Native.Writes);
+        Assert.Equal(["session:inactive","session:active"],f.Native.Writes);
+    }
+    [Fact]
+    public async Task SnapshotJoinsOneProgramsNamesButKeepsAppsOfASharedHostApart()
+    {
+        using var f=new Fixture();
+        f.Native.Sessions=
+        [
+            new("quiet","Spotify",10,"speaker",40,false,0,"Spotify",false),
+            new("playing","Spotify - Music",11,"speaker",90,false,0,"Spotify",true),
+            new("chat","Chat",12,"speaker",80,false,0,"msedgewebview2",true),
+            new("mail","Mail",13,"speaker",70,false,0,"msedgewebview2",true),
+        ];
+        var json=System.Text.Json.JsonSerializer.Serialize(await f.Deck.Snapshot(default));
+        using var document=System.Text.Json.JsonDocument.Parse(json);
+        var sessions=document.RootElement.GetProperty("audio").GetProperty("Sessions").EnumerateArray().ToArray();
+        Assert.Equal(["Chat","Mail","Spotify"],sessions.Select(s=>s.GetProperty("Name").GetString()));
+        Assert.Equal(90,sessions[2].GetProperty("Volume").GetInt32());
+        Assert.True((await f.Act("session",sessions[2].GetProperty("Id").GetString()!,55)).Ok);
+        Assert.Equal(["session:quiet","session:playing"],f.Native.Writes);
     }
     [Fact]
     public async Task UnknownProcessesDoNotCollapseIntoOneApplication()

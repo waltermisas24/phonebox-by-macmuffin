@@ -258,17 +258,41 @@ body.night #pagePauseOverlay { display: none; }
 }
 #ptitle.on { opacity: 1; transform: translate(-50%, 0); }
 
-#overview {
-  position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 15; padding: 12px var(--pad-r) 14px var(--pad-l);
-  background: #06080b; display: flex; flex-direction: column; gap: 10px;
-}
-.ov-head { font-size: 15px; font-weight: 700; display: flex; align-items: baseline; gap: 4px; }
+#overview { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 15; background: #06080b; transition: opacity .14s linear; }
+/* being made behind a page that is still gliding into a card */
+#overview.ov-pending { opacity: 0; pointer-events: none; transition: none; }
+#overview.ov-leaving .ov-head, #overview.ov-leaving .ov-name { opacity: 0; transition: opacity .15s; }
+/* while a page is being swiped up */
+body.lifting #pager { transform-origin: 50% 50%; will-change: transform; }
+body.lifting #dots, body.lifting #ptitle { opacity: 0; }
+.ov-head { position: absolute; top: 12px; left: var(--pad-l); right: var(--pad-r); z-index: 1; font-size: 15px; font-weight: 700; display: flex; align-items: baseline; gap: 4px; }
 .ov-head small { font-size: 11.5px; font-weight: 400; color: var(--muted); margin-left: 8px; }
-#ovGrid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 10px; overflow-y: auto; }
-.ov-tile {
-  display: flex; flex-direction: column; gap: 5px; padding: 7px; border-radius: 14px; min-height: 0;
-  background: #10141a; border: 1px solid var(--line); text-align: start;
+#ovGrid {
+  position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; direction: ltr;
+  /* room at both ends, so the first and last card can sit in the middle */
+  padding-left: calc(50% - var(--ov-w) / 2); overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
+  scrollbar-width: none; touch-action: pan-x; overscroll-behavior: contain;
 }
+#ovGrid::-webkit-scrollbar { display: none; }
+#ovGrid::after { content: ''; flex: 0 0 calc(50vw - var(--ov-w) / 2); align-self: stretch; }
+.ov-tile {
+  position: relative; flex: 0 0 var(--ov-w); height: var(--ov-h); padding: 0; border: none; background: none; color: var(--text);
+  font: inherit; cursor: pointer; scroll-snap-align: center; pointer-events: none;
+}
+/* the cards overlap (main.js places them in a stack): half a card's width from one to the next */
+.ov-tile:not(:last-child) { margin-right: calc(var(--ov-w) * -.5); }
+.ov-shot {
+  position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 22px; background: #0b0e12; text-align: initial;
+  border: 1px solid var(--line); contain: strict; will-change: transform; pointer-events: auto;
+}
+/* the cards behind are darker */
+.ov-dim { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 3; background: #000; opacity: 0; will-change: opacity; pointer-events: none; }
+.ov-name { will-change: opacity; }
+body.switching #pager { visibility: hidden; }
+.ov-shot > .page { position: absolute; top: 0; left: 0; transform-origin: 0 0; pointer-events: none; }
+/* a copy is a still picture: nothing in it moves, and it paints without the costly effects */
+.ov-shot > .page * { animation: none !important; transition: none !important; box-shadow: none !important; filter: none !important; backdrop-filter: none !important; }
+.ov-blank { width: 100%; height: 100%; background: rgba(255, 255, 255, .05); border-radius: 10px; }
 #ovPcs { margin-inline-start: auto; display: flex; gap: 6px; }
 .ov-pc { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 13px; }
 .ov-pc.on { border-color: rgba(var(--ambient), .8); background: rgba(var(--ambient), .16); font-weight: 600; }
@@ -278,11 +302,10 @@ body.night #pagePauseOverlay { display: none; }
 .pcs-row .ov-pc:disabled { opacity: .5; }
 .pcs-sub { color: var(--muted); font-size: 12px; }
 .pcs-sub:empty { display: none; }
-.ov-tile.on { border-color: rgba(var(--ambient), .8); box-shadow: 0 0 0 2px rgba(var(--ambient), .25); }
-.ov-tile:active { transform: scale(.97); }
-.ov-map { flex: 1; min-height: 28px; display: grid; grid-template-columns: repeat(var(--pb-cols, 12), 1fr); grid-template-rows: repeat(var(--pb-rows, 6), 1fr); gap: 2px; }
+.ov-tile.on .ov-shot { border-color: rgba(var(--ambient), .8); box-shadow: 0 0 0 2px rgba(var(--ambient), .25); }
+.ov-map { position: absolute; top: 10px; right: 10px; bottom: 10px; left: 10px; display: grid; grid-template-columns: repeat(var(--pb-cols, 12), 1fr); grid-template-rows: repeat(var(--pb-rows, 6), 1fr); gap: 2px; }
 .ov-map span { background: rgba(255, 255, 255, .07); border-radius: 4px; display: grid; place-items: center; font-size: 11px; overflow: hidden; }
-.ov-name { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-name { position: absolute; top: calc(100% + 10px); left: 0; right: 0; text-align: center; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-name b { color: var(--muted); font-weight: 600; }
 
 #offline {

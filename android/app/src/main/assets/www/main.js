@@ -2262,9 +2262,58 @@ export function onScroll() {
 }
 pager.addEventListener('scroll', onScroll, { passive: true });
 
-export function openOverview() {
-  haptic();
+// ---------------------------------------------------------------- the page switcher (all pages)
+// A row of cards, one per page, the current one in the middle. Each card near the screen holds a still copy of the real
+// page, made when it comes into view; the others show where their widgets are until then.
+const OV_SCALE = 0.62; // a card's size next to the screen
+// The cards lie in a stack: the middle one whole, the others tucked behind it. Shares of a card's width.
+const OV_STEP = 0.5; // how far a finger moves from one card to the next
+const OV_PEEK = 0.3, OV_PEEK_MORE = 0.12; // how far the first card behind stands out, and each one after it
+const OV_SHRINK = 0.12, OV_DEPTH = 2.4; // smaller with each step back; past this depth a card is not drawn
+const OV_ZOOM_MS = 260;
+const OV_FILL_DELAY_MS = 220, OV_FILL_GAP_MS = 60, OV_FILL_STILL_MS = 150;
+let ovObserver = null;
+let ovFilling = 0; // the timer making the next card's copy
+let ovClosing = 0; // the timer of a card growing back to full screen
+
+const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+
+/** A still, inert copy of page i as it looks now. */
+function snapshotPage(i) {
+  const page = pager.children[i];
+  if (!page) return null;
+  // a page that was never on screen has widgets still waiting for their data
+  for (const m of mounted) {
+    if (m.pi !== i || !m.dirty) continue;
+    m.dirty = false;
+    for (const k of m.def.needs) runUpdate(m, k);
+  }
+  const copy = page.cloneNode(true);
+  // charts are drawn on canvases, whose pictures a copy leaves behind
+  const drawn = page.querySelectorAll('canvas');
+  copy.querySelectorAll('canvas').forEach((c, n) => {
+    try { if (drawn[n].width && drawn[n].height) c.getContext('2d').drawImage(drawn[n], 0, 0); } catch (_) {}
+  });
+  // nothing in a copy loads, plays or answers: frames and players become empty boxes, ids stay with the real page
+  copy.querySelectorAll('iframe, video, audio, script').forEach((n) => n.replaceWith(h('div', 'ov-blank')));
+  copy.querySelectorAll('[id], [autofocus]').forEach((n) => { n.removeAttribute('id'); n.removeAttribute('autofocus'); });
+  copy.removeAttribute('data-id');
+  copy.setAttribute('aria-hidden', 'true');
+  copy.inert = true;
+  copy.style.width = `${page.offsetWidth}px`;
+  copy.style.height = `${page.offsetHeight}px`;
+  copy.style.transform = `scale(${OV_SCALE})`;
+  return copy;
+}
+
+/** @param {boolean} unseen prepare it out of sight (a swipe up is still gliding); revealOverview shows it. */
+export function openOverview(unseen = false) {
+  if (!unseen) haptic();
+  clearTimeout(ovClosing);
   const ov = $('overview');
+  const width = pager.clientWidth || window.innerWidth, height = pager.clientHeight || window.innerHeight;
+  ov.style.setProperty('--ov-w', `${Math.round(width * OV_SCALE)}px`);
+  ov.style.setProperty('--ov-h', `${Math.round(height * OV_SCALE)}px`);
   const tile = (p, i) => {
     const g = designGrid(window.innerWidth, window.innerHeight, gridOptions());
     const map = h('div', 'ov-map', p.widgets.flatMap((w) => {
@@ -2277,11 +2326,14 @@ export function openOverview() {
     // Tracks follow the same grid as the icons, even when the page layout was not rebuilt after a resize.
     map.style.gridTemplateColumns = `repeat(${g.cols}, 1fr)`;
     map.style.gridTemplateRows = `repeat(${g.rows}, 1fr)`;
-    const t = h('button', 'ov-tile' + (i === curPage ? ' on' : ''), map, h('div', 'ov-name', h('b', null, `${i + 1}`), rich(` ${p.icon || ''} ${p.title}`)));
-    t.addEventListener('click', (e) => { e.stopPropagation(); haptic(); closeOverview(); goPage(i, true); });
+    const shot = h('div', 'ov-shot', map, h('div', 'ov-dim'));
+    const t = h('button', 'ov-tile' + (i === curPage ? ' on' : ''), shot, h('div', 'ov-name', h('b', null, `${i + 1}`), rich(` ${p.icon || ''} ${p.title}`)));
+    t.dataset.i = String(i);
+    t.addEventListener('click', (e) => { e.stopPropagation(); haptic(); zoomToPage(i, t); });
     return t;
   };
-  $('ovGrid').replaceChildren(...pages.map(tile));
+  const row = $('ovGrid');
+  row.replaceChildren(...pages.map(tile));
   renderRulesBtn();
   // the phone's own Phone bridge screen (clipboard sharing with a Mac): only inside the Android app, and only when the agent
   // says it has a bridge (macOS). A Windows or Linux agent, or one from before the bridge, sends no such flag: no button.
@@ -2295,8 +2347,158 @@ export function openOverview() {
     b.addEventListener('click', (e) => { e.stopPropagation(); switchPc(pc); });
     return b;
   }) : []));
-  $('ovGrid').style.setProperty('--n', Math.min(4, Math.ceil(Math.sqrt(pages.length * 1.6))));
+  ov.classList.remove('ov-leaving');
+  ov.classList.toggle('ov-pending', unseen === true);
   ov.hidden = false;
+  if (unseen !== true) document.body.classList.add('switching');
+  // the current page's card in the middle, then the copies for what can be seen
+  const current = row.children[curPage];
+  if (current) row.scrollLeft = current.offsetLeft - (row.clientWidth - current.offsetWidth) / 2;
+  stackCards();
+  const fill = (t) => {
+    const shot = t.querySelector('.ov-shot');
+    if (shot.classList.contains('ov-filled')) return;
+    const copy = snapshotPage(+t.dataset.i);
+    if (!copy) return;
+    shot.classList.add('ov-filled');
+    shot.replaceChildren(copy, shot.querySelector('.ov-dim'));
+  };
+  ovObserver?.disconnect();
+  if (current) fill(current);
+  if (current && unseen === true) for (const t of [current.previousElementSibling, current.nextElementSibling]) if (t) fill(t);
+  // the other copies one at a time, after the switcher is on screen: made all at once they stall a slow phone
+  const waiting = [];
+  const next = () => {
+    clearTimeout(ovFilling);
+    if (ov.hidden) return;
+    if (Date.now() - ovScrolledAt < OV_FILL_STILL_MS) { ovFilling = setTimeout(next, OV_FILL_STILL_MS); return; }
+    const t = waiting.shift();
+    if (!t) return;
+    fill(t);
+    if (waiting.length) ovFilling = setTimeout(next, OV_FILL_GAP_MS);
+  };
+  const want = (t) => {
+    waiting.push(t);
+    if (waiting.length === 1) { clearTimeout(ovFilling); ovFilling = setTimeout(next, OV_FILL_DELAY_MS); }
+  };
+  if ('IntersectionObserver' in window) {
+    ovObserver = new IntersectionObserver((seen) => {
+      for (const s of seen) if (s.isIntersecting) { ovObserver?.unobserve(s.target); if (!s.target.querySelector('.ov-shot.ov-filled')) want(s.target); }
+    }, { root: row, rootMargin: '0px 40%' });
+    for (const t of row.children) ovObserver.observe(t);
+  } else [...row.children].slice(Math.max(0, curPage - 1), curPage + 2).filter((t) => !t.querySelector('.ov-shot.ov-filled')).forEach(want);
+}
+
+// How a card looks d steps from the middle of the row (negative: to the left). Straight lines between whole steps.
+const OV_STOPS = [OV_DEPTH, 1, 0.5, 0, -0.5, -1, -OV_DEPTH];
+function cardLook(d, width, step) {
+  const far = Math.min(Math.abs(d), OV_DEPTH), side = Math.sign(d);
+  const shown = side * width * (far <= 1 ? far * OV_PEEK : OV_PEEK + (far - 1) * OV_PEEK_MORE);
+  // the card's own place in the row is d steps from the middle: the shift is what is left to where it is shown
+  const shift = shown - side * far * step;
+  return {
+    transform: `translateX(${shift.toFixed(1)}px) scale(${(1 - OV_SHRINK * far).toFixed(3)})`,
+    dim: Math.min(0.65, far * 0.35),
+    name: Math.max(0, 1 - far * 2),
+  };
+}
+
+let ovStack = null; // the row being shown: { width, step, driven, middle }
+let ovScrolledAt = 0;
+
+/**
+ * Sets up the stack. Where the browser can tie an animation to a scroll position (ViewTimeline) the cards are moved by
+ * the compositor, in step with the finger even while the page is busy; elsewhere they are moved on every scroll.
+ */
+function stackCards() {
+  const row = $('ovGrid');
+  const first = row.children[0];
+  if (!first) return;
+  const width = first.offsetWidth, step = width * OV_STEP;
+  ovStack = { width, step, driven: false, middle: -1 };
+  if ('ViewTimeline' in window) {
+    // a card's timeline runs from entering the row on the right (0) to leaving it on the left (1); middle: 0.5
+    const span = row.clientWidth + width;
+    const frames = (value) => {
+      const inner = OV_STOPS.map((d) => ({ offset: Math.max(0, Math.min(1, 0.5 - (d * step) / span)), ...value(cardLook(d, width, step)) }));
+      // the ends are spelled out: left to itself the browser would ease back to no styling there
+      return [{ ...inner[0], offset: 0 }, ...inner, { ...inner[inner.length - 1], offset: 1 }];
+    };
+    try {
+      for (const t of row.children) {
+        const timeline = new window.ViewTimeline({ subject: t, axis: 'inline' });
+        const tie = (el, value) => el.animate(frames(value), { timeline, fill: 'both' });
+        tie(t.querySelector('.ov-shot'), (l) => ({ transform: l.transform }));
+        tie(t.querySelector('.ov-dim'), (l) => ({ opacity: l.dim }));
+        tie(t.querySelector('.ov-name'), (l) => ({ opacity: l.name }));
+      }
+      ovStack.driven = true;
+    } catch (_) {}
+  }
+  orderCards();
+}
+
+/** Which card is on top. Styles are only touched when something changes, and nothing is measured. */
+function orderCards() {
+  const row = $('ovGrid');
+  if (!ovStack || $('overview').classList.contains('ov-leaving')) return;
+  const at = row.scrollLeft / ovStack.step; // card i is in the middle when this is i
+  if (!ovStack.driven) {
+    [...row.children].forEach((t, i) => {
+      if (Math.abs(i - at) > OV_DEPTH + 1) return;
+      const look = cardLook(i - at, ovStack.width, ovStack.step);
+      t.querySelector('.ov-shot').style.transform = look.transform;
+      t.querySelector('.ov-dim').style.opacity = look.dim.toFixed(3);
+      t.querySelector('.ov-name').style.opacity = look.name.toFixed(2);
+    });
+  }
+  const middle = Math.max(0, Math.min(row.children.length - 1, Math.round(at)));
+  if (middle === ovStack.middle) return;
+  ovStack.middle = middle;
+  [...row.children].forEach((t, i) => {
+    const far = Math.abs(i - middle);
+    const order = String(1000 - Math.min(far, 100) * 10), seen = far > OV_DEPTH + 1 ? 'hidden' : '';
+    if (t.style.zIndex !== order) t.style.zIndex = order;
+    if (t.style.visibility !== seen) t.style.visibility = seen;
+  });
+}
+let ovStacking = 0;
+$('ovGrid').addEventListener('scroll', () => {
+  ovScrolledAt = Date.now();
+  if (!ovStacking) ovStacking = requestAnimationFrame(() => { ovStacking = 0; orderCards(); });
+}, { passive: true });
+
+/** Shows page i, its card growing to fill the screen first. */
+function zoomToPage(i, card) {
+  const ov = $('overview');
+  goPage(i, true);
+  const shot = card?.querySelector('.ov-shot');
+  if (!shot || reducedMotion() || !shot.animate) { closeOverview(); return; }
+  const r = shot.getBoundingClientRect(), to = pager.getBoundingClientRect();
+  ov.classList.add('ov-leaving');
+  card.style.zIndex = '2000';
+  card.style.visibility = '';
+  const dim = shot.querySelector('.ov-dim');
+  dim.getAnimations?.().forEach((a) => a.cancel());
+  dim.style.opacity = '0';
+  // the names fade out with the rest, so what ties them to the scrolling is let go
+  $('ovGrid').querySelectorAll('.ov-name').forEach((n) => { n.getAnimations?.().forEach((a) => a.cancel()); n.style.opacity = ''; });
+  // from where the card lies in the stack: its shift and size so far, then what is left to fill the screen
+  const now = getComputedStyle(shot).transform;
+  const at = now && now !== 'none' ? new DOMMatrixReadOnly(now) : { a: 1, e: 0 };
+  shot.animate([
+    { transform: `translate(${at.e}px, 0px) scale(${at.a})` },
+    { transform: `translate(${at.e + to.left + to.width / 2 - r.left - r.width / 2}px, ${to.top + to.height / 2 - r.top - r.height / 2}px) scale(${at.a * to.width / r.width})`, borderRadius: '0' },
+  ], { duration: OV_ZOOM_MS, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+  clearTimeout(ovClosing);
+  ovClosing = setTimeout(closeOverview, OV_ZOOM_MS);
+}
+
+/** Leaves the switcher for the page that was on screen, the way it is done by hand (swipe down, a tap beside the cards). */
+function dismissOverview() {
+  const card = $('ovGrid').children[curPage];
+  if (card) zoomToPage(curPage, card);
+  else closeOverview();
 }
 window.openOverview = openOverview;
 
@@ -2310,8 +2512,42 @@ export function switchPc(pc) {
   haptic(); toast(t('panel.switchingPc', { name: pc.name || t('panel.otherComputer') }));
   setTimeout(() => bridge.selectPc(pc.id), 300);
 }
-export function closeOverview() { $('overview').hidden = true; }
-$('overview').addEventListener('click', closeOverview);
+export function closeOverview() {
+  stopOpening();
+  clearTimeout(ovClosing);
+  clearTimeout(ovFilling);
+  ovObserver?.disconnect();
+  ovObserver = null;
+  $('overview').hidden = true;
+  $('overview').classList.remove('ov-leaving', 'ov-pending');
+  $('ovGrid').replaceChildren(); // the copies are not kept
+  ovStack = null;
+  document.body.classList.remove('switching');
+}
+$('overview').addEventListener('click', dismissOverview);
+// a mouse slides the row of cards like a finger does
+{
+  const row = $('ovGrid');
+  let slide = null, slid = false;
+  row.addEventListener('pointerdown', (e) => {
+    slid = false;
+    if (e.pointerType === 'mouse' && e.button === 0) slide = { id: e.pointerId, x: e.clientX, y: e.clientY, left: row.scrollLeft, moving: false };
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!slide || e.pointerId !== slide.id) return;
+    if (!(e.buttons & 1)) { slide = null; row.style.scrollSnapType = ''; return; }
+    const dx = e.clientX - slide.x;
+    if (!slide.moving) {
+      if (Math.abs(dx) < 10 || Math.abs(dx) <= Math.abs(e.clientY - slide.y) * 1.3) return;
+      slide.moving = slid = true;
+      row.style.scrollSnapType = 'none';
+    }
+    e.preventDefault();
+    row.scrollLeft = slide.left - dx;
+  });
+  window.addEventListener('pointerup', () => { slide = null; row.style.scrollSnapType = ''; });
+  row.addEventListener('click', (e) => { if (!slid) return; slid = false; e.preventDefault(); e.stopImmediatePropagation(); }, true);
+}
 $('ovRules').addEventListener('click', (e) => { e.stopPropagation(); toggleRulesPause(); });
 $('ovBridge').addEventListener('click', (e) => { e.stopPropagation(); haptic(); closeOverview(); bridge?.openBridge?.(); });
 
@@ -2553,6 +2789,190 @@ pager.addEventListener('touchcancel', (e) => {
   if (t && Number.isFinite(t.clientX) && Number.isFinite(t.clientY)) finishSwipe(t.clientX, t.clientY);
   else finishSwipe(swipeLastX, swipeLastY);
 }, { passive: true });
+
+// A mouse (a desktop browser, or a touch screen that reports itself as one) drags the pages like a finger: the browser
+// only scrolls them for real touches. The Android app already hands its mouse presses to the page as touches.
+const DRAG_START = 10, DRAG_TURN = 60;
+let mouseDrag = null;
+let mouseDragged = false;
+
+pager.addEventListener('pointerdown', (e) => {
+  mouseDragged = false;
+  if (e.pointerType !== 'mouse' || e.button !== 0 || pages.length < 2) return;
+  if (volDragging || e.target.closest?.('input, textarea, select, [contenteditable], .s-list, .vb, .bar, .radio-carousel-track, .ac-dial')
+    || !swipeTurnsPage(e.target)) return;
+  mouseDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, page: curPage, left: pager.scrollLeft, moving: false };
+});
+window.addEventListener('pointermove', (e) => {
+  const d = mouseDrag;
+  if (!d || e.pointerId !== d.id) return;
+  if (!(e.buttons & 1)) { endMouseDrag(d.x); return; } // released where no pointerup reached the page
+  const dx = e.clientX - d.x;
+  if (!d.moving) {
+    if (Math.abs(dx) < DRAG_START || Math.abs(dx) <= Math.abs(e.clientY - d.y) * 1.3) return;
+    d.moving = true;
+    pager.style.scrollSnapType = 'none';
+    try { pager.setPointerCapture(d.id); } catch (_) {}
+  }
+  e.preventDefault();
+  pager.scrollLeft = d.left - dx;
+});
+function endMouseDrag(x) {
+  const d = mouseDrag;
+  mouseDrag = null;
+  if (!d || !d.moving) return;
+  mouseDragged = true; // the click that follows a drag presses nothing
+  const dx = x - d.x;
+  let to = d.page;
+  if (Math.abs(dx) >= DRAG_TURN) to = (d.page + (dx < 0 ? 1 : -1) + pages.length) % pages.length;
+  haptic();
+  // across the ends the page jumps, as the wrap-around swipe does; otherwise it glides, then snapping comes back
+  if (Math.abs(to - d.page) > 1) { goPage(to, true); return; }
+  goPage(to);
+  setTimeout(() => { if (!mouseDrag?.moving) pager.style.scrollSnapType = ''; }, 450);
+}
+window.addEventListener('pointerup', (e) => { if (mouseDrag && e.pointerId === mouseDrag.id) endMouseDrag(e.clientX); });
+window.addEventListener('pointercancel', (e) => { if (mouseDrag && e.pointerId === mouseDrag.id) endMouseDrag(mouseDrag.x); });
+pager.addEventListener('click', (e) => {
+  if (!mouseDragged) return;
+  mouseDragged = false;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+pager.addEventListener('dragstart', (e) => { if (mouseDrag) e.preventDefault(); }); // no picture is dragged off a page
+
+// Swipe up on a page and it shrinks into a card, following the finger; let go to see every page, swipe down to go back.
+// By finger or by mouse.
+const LIFT_MIN = 80, LIFT_FOLLOW = 12;
+let lift = null; // where an upward (or, on the switcher, downward) swipe started
+
+/** True when el sits in something that uses up and down itself: a slider, a trackpad or a list with more to scroll. */
+function keepsVertical(el, root) {
+  // a Smart Stack turns its widgets with the same up and down swipe
+  if (el.closest?.('input, textarea, select, [contenteditable], .vb, .bar, .ac-dial, .stack-wrap')) return true;
+  for (let n = el; n && n !== root; n = n.parentElement) {
+    const s = getComputedStyle(n);
+    if (s.touchAction === 'none') return true;
+    if (/auto|scroll/.test(s.overflowY) && n.scrollHeight > n.clientHeight + 1) return true;
+  }
+  return false;
+}
+// letting go: the page glides on to the size of a card, the switcher is made behind it and then fades in over it
+const OV_GLIDE_MS = 220, OV_FADE_MS = 140;
+let opening = 0; // the timer of a switcher on its way in
+
+function stopOpening() {
+  if (!opening) return;
+  clearTimeout(opening);
+  opening = 0;
+  dropPage(false);
+}
+function liftOpen() {
+  haptic();
+  if (reducedMotion()) { openOverview(); dropPage(false); return; }
+  document.body.classList.add('lifting');
+  const started = performance.now();
+  pager.style.transition = `transform ${OV_GLIDE_MS}ms cubic-bezier(.2, .8, .2, 1)`;
+  pager.style.transform = `scale(${OV_SCALE})`;
+  const reveal = () => {
+    $('overview').classList.remove('ov-pending');
+    opening = setTimeout(() => {
+      opening = 0;
+      document.body.classList.add('switching');
+      dropPage(false);
+    }, OV_FADE_MS);
+  };
+  // two frames first, so the glide is under way before the cards take up the page's time
+  opening = setTimeout(() => requestAnimationFrame(() => {
+    if (!opening) return;
+    openOverview(true);
+    opening = setTimeout(reveal, Math.max(0, OV_GLIDE_MS - (performance.now() - started)));
+  }), 34);
+}
+
+function liftStart(root, target, x, y) {
+  lift = null;
+  if (opening) return;
+  dropPage(false);
+  if (volDragging || dimmed || document.body.classList.contains('waking') || keepsVertical(target, root)) return;
+  lift = { root, x, y, following: false };
+}
+/** While the finger moves up a page: the page shrinks and rises with it. */
+function liftMove(x, y) {
+  const s = lift;
+  if (!s || s.root !== pager || !$('overview').hidden || opening) return;
+  const up = s.y - y;
+  if (!s.following) {
+    if (up < LIFT_FOLLOW || up < Math.abs(x - s.x) * 1.5) return;
+    s.following = true;
+    document.body.classList.add('lifting');
+  }
+  const part = Math.max(0, Math.min(1, up / (window.innerHeight * 0.3)));
+  pager.style.transform = `scale(${1 - (1 - OV_SCALE) * part})`;
+}
+/** Puts the page back to full size, gliding there when asked. */
+function dropPage(glide) {
+  if (!document.body.classList.contains('lifting')) return;
+  const done = () => {
+    pager.style.transform = pager.style.transition = '';
+    document.body.classList.remove('lifting');
+  };
+  if (!glide || reducedMotion()) { done(); return; }
+  pager.style.transition = 'transform .2s ease-out';
+  pager.style.transform = 'scale(1)';
+  setTimeout(() => { if (!lift?.following) done(); }, 210);
+}
+/** Opens or closes the switcher when the swipe that ended at (x, y) went far enough, mostly up or down. */
+function liftEnd(x, y) {
+  const s = lift;
+  lift = null;
+  if (!s) return false;
+  const dy = y - s.y;
+  const far = Math.abs(dy) >= LIFT_MIN && Math.abs(dy) >= Math.abs(x - s.x) * 1.5;
+  if (far && s.root === pager && dy < 0 && $('overview').hidden) {
+    liftOpen();
+    return true;
+  }
+  dropPage(true);
+  if (far && s.root !== pager && dy > 0) { haptic(); dismissOverview(); return true; }
+  return s.following;
+}
+let liftSwallowsClick = false;
+for (const root of [pager, $('overview')]) {
+  root.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) { lift = null; dropPage(true); return; }
+    liftStart(root, e.target, e.touches[0].clientX, e.touches[0].clientY);
+    if (!lift) return;
+    // listened for on the touched element itself: a widget that redraws mid-swipe takes it off the page, and its
+    // touch events then no longer reach anything around it
+    const el = e.target;
+    const move = (ev) => { if (ev.touches.length === 1) liftMove(ev.touches[0].clientX, ev.touches[0].clientY); };
+    const end = (ev) => {
+      el.removeEventListener('touchmove', move);
+      el.removeEventListener('touchend', end);
+      el.removeEventListener('touchcancel', end);
+      const point = ev.changedTouches?.[0];
+      if (ev.type === 'touchend' && point) liftEnd(point.clientX, point.clientY);
+      else { lift = null; dropPage(true); }
+    };
+    el.addEventListener('touchmove', move, { passive: true });
+    el.addEventListener('touchend', end, { passive: true });
+    el.addEventListener('touchcancel', end, { passive: true });
+  }, { passive: true });
+  root.addEventListener('pointerdown', (e) => {
+    liftSwallowsClick = false;
+    if (e.pointerType === 'mouse' && e.button === 0) liftStart(root, e.target, e.clientX, e.clientY);
+  });
+  // the click that ends a mouse swipe presses nothing
+  root.addEventListener('click', (e) => {
+    if (!liftSwallowsClick) return;
+    liftSwallowsClick = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+}
+window.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && e.buttons & 1) liftMove(e.clientX, e.clientY); });
+window.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse' && liftEnd(e.clientX, e.clientY)) liftSwallowsClick = true; });
 
 const WAKE_MS = 30_000;
 // Cap a contact without any move or release so a missed WebView up/cancel cannot hold the screen awake indefinitely.
