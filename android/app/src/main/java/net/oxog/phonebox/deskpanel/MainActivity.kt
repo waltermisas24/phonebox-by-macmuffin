@@ -1,7 +1,6 @@
 package net.oxog.phonebox.deskpanel
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
@@ -421,6 +420,9 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    /** The panel's last word on kiosk mode (Settings › Display › Kiosk). */
+    private var kioskWanted = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -693,6 +695,9 @@ class MainActivity : Activity(), SensorEventListener {
         // The agent's wake can reach us here before the lock screen is gone; dismiss it, but only inside a
         // wake the agent started (standbyDismissKeyguard checks), never on a plain resume.
         standbyDismissKeyguard()
+        // a lock asked for while the panel was not on screen could not start then. Device owner only: screen pinning
+        // would ask again on every return.
+        if (kioskWanted && Kiosk.isOwner(this)) Kiosk.apply(this, true)
         web.onResume()
         web.evaluateJavascript("window.onAppPause && window.onAppPause(false)", null) // the panel catches up at once
         stream.start()
@@ -1009,18 +1014,13 @@ class MainActivity : Activity(), SensorEventListener {
             runOnUiThread { startActivity(Intent(this@MainActivity, BridgeActivity::class.java)) }
         }
 
-        /**
-         * Screen pinning (lock task without a device owner): Home and Recents stay on the panel until it is unpinned
-         * (Back + Overview held together, or turning the setting off). Android asks once to confirm.
-         */
+        /** Kiosk mode on or off (see [Kiosk]): full lock task as device owner, screen pinning otherwise. */
         @JavascriptInterface
         fun setPinned(key: String, on: Boolean) {
             if (!ok(key)) return
             runOnUiThread {
-                val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                val pinned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
-                    else @Suppress("DEPRECATION") am.isInLockTaskMode
-                try { if (on && !pinned) startLockTask() else if (!on && pinned) stopLockTask() } catch (_: Exception) {}
+                kioskWanted = on
+                Kiosk.apply(this@MainActivity, on)
             }
         }
 

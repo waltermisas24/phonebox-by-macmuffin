@@ -303,8 +303,17 @@ public sealed class DisplayConfig
     public string PageBarSide { get; set; } = "bottom";
     /// <summary>OLED burn-in protection: dim the panel after this many minutes without a touch; 0 = never.</summary>
     public int IdleDimMin { get; set; }
-    /// <summary>Screen pinning: Home and Recents stay on the panel.</summary>
+    /// <summary>Kiosk: Home and Recents stay on the panel. Screen pinning, or full lock task (no notification shade, no
+    /// way out from the phone) when the app is the phone's device owner.</summary>
     public bool Pin { get; set; }
+    /// <summary>Power saving while the panel is on the screen of the phone named in Settings: lower brightness, and over
+    /// USB Bluetooth and location off and Do Not Disturb on (see <see cref="PowerSaver"/>). Everything goes back when
+    /// the panel leaves the screen. Off by default.</summary>
+    public bool PowerSave { get; set; }
+    /// <summary>The panel's highest brightness while saving power, in percent (5 to 100).</summary>
+    public int PowerSaveBrightness { get; set; } = 25;
+    /// <summary>Saving power also turns the phone's Wi-Fi off.</summary>
+    public bool PowerSaveWifi { get; set; } = true;
     /// <summary>The panel is the phone's home app: it starts after a reboot and Home returns to it.</summary>
     public bool HomeScreen { get; set; }
 
@@ -964,6 +973,7 @@ public sealed partial class ConfigStore(string path)
         c.Display.FinishSoundVolume = Math.Clamp(c.Display.FinishSoundVolume, 10, 100);
         c.Display.Standby = c.Display.Standby?.Trim().ToLowerInvariant() switch { "power" => "power", "data" => "data", _ => "off" };
         c.Display.StandbyGraceSec = Math.Clamp(c.Display.StandbyGraceSec, 3, 600);
+        c.Display.PowerSaveBrightness = Math.Clamp(c.Display.PowerSaveBrightness, 5, 100);
         c.Lan ??= new();
         c.Updates ??= new();
         c.Ping ??= new();

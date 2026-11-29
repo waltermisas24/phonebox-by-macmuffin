@@ -149,6 +149,62 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
         }
         // no lifetime (the tests), or a round was still running when the stop began: the loop has ended now
         else await RemoveOwnRulesAsync(cancellationToken);
+        await RestorePowerOnStopAsync(cancellationToken);
+    }
+
+    private PowerSaver? _power;
+    private PowerSaver Power => _power ??= new(Path.Combine(cfg.DataDir, "powersave-originals.json"), log);
+
+    private static PowerSaver.Shell ShellOn(string adb, string d) =>
+        (command, ct) => Adb(adb, ["-s", d, "shell", .. command], ct);
+
+    /// <summary>
+    /// Like standby, power saving only acts on the phone named in Settings (deviceSerial), and never on one reached
+    /// over the network: turning its Wi-Fi off would cut the connection that has to turn it back on.
+    /// </summary>
+    private bool PowerSaveOn(string device)
+    {
+        var c = cfg.Get();
+        return c.Display.PowerSave && c.DeviceSerial == device && c.UsesUsbDevice(device)
+            && !device.Contains(':') && !device.Contains("._tcp", StringComparison.Ordinal);
+    }
+
+    /// <summary>The agent is closing: the phones get their own settings back (not possible while Windows shuts down).</summary>
+    private async Task RestorePowerOnStopAsync(CancellationToken ct)
+    {
+        if (SessionEnding || FindAdb(cfg.Get().AdbPath) is not { } adb) return;
+        var phones = Power.Active.Where(_all.Contains).ToArray();
+        if (phones.Length == 0) return;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(6));
+        foreach (var d in phones)
+        {
+            try { await Power.RestoreAsync(d, ShellOn(adb, d), limit.Token); }
+            catch (OperationCanceledException) { return; } // still recorded: restored the next time the agent runs
+        }
+    }
+
+    private async Task SavePowerAsync(string adb, string[] devices, CancellationToken ct)
+    {
+        // every attached phone that should no longer be saving (_all: also one that is not the selected phone any more)
+        foreach (var d in Power.Active.Where(d => _all.Contains(d) && !PowerSaveOn(d)))
+            await Power.RestoreAsync(d, ShellOn(adb, d), ct);
+        foreach (var d in devices.Where(d => PowerSaveOn(d) && !_missingApp.Contains(d)))
+        {
+            try
+            {
+                var focus = await Adb(adb, ["-s", d, "shell", "dumpsys window | grep mCurrentFocus"], ct, anyExit: true);
+                switch (PowerSaver.PanelInFront(focus))
+                {
+                    case true: await Power.ApplyAsync(d, cfg.Get().Display.PowerSaveWifi, ShellOn(adb, d), ct); break;
+                    case false: await Power.RestoreAsync(d, ShellOn(adb, d), ct); break;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException)
+            {
+                log.LogWarning("{Device}: power saving failed ({Message})", d, ex.Message);
+            }
+        }
     }
 
     internal async Task RemoveOwnRulesAsync(CancellationToken ct)
@@ -921,6 +977,7 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
         }
         else _awakeSet.Clear();
         _awakeSet.IntersectWith(devices.Select(d => $"{d}:{stayOn}:{(keepAwake ? "on" : "off")}"));
+        await SavePowerAsync(adb, devices.Where(d => !unreachable.Contains(d)).ToArray(), ct);
         Report($"phone connected: {Devices}");
     }
 

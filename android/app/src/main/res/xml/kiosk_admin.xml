@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kiosk mode (Kiosk.kt): device owner rights are only used to lock the panel to the screen. -->
+<device-admin>
+    <uses-policies />
+</device-admin>

@@ -2774,6 +2774,11 @@ export function applyBrightness(force = false) {
   let v = -1; // the phone's own setting
   if (nightOn) v = cfg.night?.brightness ?? 0.02;
   else if (cfg.display?.autoBrightness && lux != null) v = luxToBrightness(lux);
+  // power saving caps the brightness; it is this window's own, so leaving the app brings the phone's setting back
+  if (!nightOn && cfg.display?.powerSave) {
+    const cap = Math.max(5, Math.min(100, +(cfg.display.powerSaveBrightness ?? 25))) / 100;
+    v = v < 0 ? cap : Math.min(v, cap);
+  }
   if (!force && lastBrightness != null && v >= 0 && lastBrightness >= 0 && Math.abs(v - lastBrightness) < 0.04) return;
   lastBrightness = v;
   try { bridge.setBrightness(v); } catch (_) {}
