@@ -51,3 +51,7 @@ Instala adb si falta, comprueba el SHA-256, instala el programa en `%LOCALAPPDAT
 2. Archivos con estos nombres exactos (X.Y.Z = versión): `PhoneBoxAgent-X.Y.Z-win-x64.zip` (el `.exe` y sus archivos en la raíz del zip, sin `.pdb`), `PhoneBox-X.Y.Z.apk` y `SHA256SUMS-X.Y.Z.txt` (líneas `hash  nombre`).
 3. En GitHub › Releases › *Draft a new release*, etiqueta `vX.Y.Z`, adjuntar los tres archivos y publicar.
 4. Firmar siempre el APK con la misma llave; si no, las tablets ya instaladas exigirán desinstalar primero.
+
+## El panel en un monitor portátil táctil (sin tablet)
+
+`scripts/abrir-panel-monitor.ps1` abre el panel (`http://127.0.0.1:8765/panel/?device=monitor`) en Edge, a pantalla completa, en el monitor que elijas (`-List` los numera, `-Monitor N` abre, `-Install` lo deja arrancando solo). Las funciones propias de Android (ahorro de la tablet, quiosco, adb) no aplican. Para que otro PC lo instale todo con Claude: `docs/INSTALAR-CON-CLAUDE.md`.
