@@ -60,11 +60,7 @@ Se enciende y apaga con **Modo escritorio**: el interruptor y la lista de monito
 
 Si Windows trata la pantalla como una tableta gráfica del monitor principal (el dedo mueve el cursor), Ajustes › General › Modo escritorio lo detecta y muestra el botón **Reparar toque**: un clic y un aviso de administrador de Windows. Pasa cuando cambia la identidad del monitor (controlador, cable, otro monitor). Por debajo usa `scripts/asignar-toque.ps1` (`-Monitor <nombre>`, `-Restore` para deshacer).
 
-## Visor alternativo con WebView2
-
-`tools/panel-host` es un visor del panel hecho con WebView2 que nunca toma el foco (rama `Quiri`). Desde que el programa trae su
-propia ventana del panel (`--panel`, «Modo escritorio») el script ya no lo usa; queda como herramienta suelta:
-`tools/panel-host/instalar.ps1` lo compila e instala, y `PhoneBoxPanel.exe --url <dirección> --monitor <número>` lo abre.
+## Juegos y monitores de distinta frecuencia
 
 Con una pantalla de 60 Hz junto a otra de más Hz, un juego «sin bordes» puede quedarse en 60 fps: ponlo en pantalla completa.
 

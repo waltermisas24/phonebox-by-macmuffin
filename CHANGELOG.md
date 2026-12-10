@@ -9,9 +9,6 @@
   mouse out of that monitor. It is called **Desktop mode**: a switch and a monitor list in Settings › General, and a checkbox in the tray
   menu. The monitor is found from the touch mapping of Windows unless one is chosen. While it is touched the panel gets a higher GPU
   and CPU priority (never the game's). `scripts/abrir-panel-monitor.ps1 -Toggle` still turns it on and off.
-- `tools/panel-host` (from the `Quiri` branch): an alternative panel viewer made with WebView2 that never takes the focus.
-  The script no longer uses it now that the agent has its own panel window; it stays as a standalone tool
-  (`tools/panel-host/instalar.ps1`).
 
 ## 0.9.32 — 2026-11-27
 
