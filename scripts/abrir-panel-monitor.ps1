@@ -239,8 +239,6 @@ public class TouchOverlay : Form {
     SortedDictionary<uint, PT> pts = new SortedDictionary<uint, PT>();
     System.Collections.Concurrent.BlockingCollection<string> queue = new System.Collections.Concurrent.BlockingCollection<string>(2000);
     double lastTs = 0;
-    // Deslizar de lado para cambiar de pagina: lo decide esta capa (ver Gesto*), no el desplazamiento del navegador.
-    bool gAct; int gx, gy, gLastX; uint gt; int gState; int gQueryId; volatile int gSwipeOk = -1; // gState: 0 sin decidir, 1 de lado (pagina), 2 otro
 
     public TouchOverlay(string profileDir, bool multiTouch) {
         profile = profileDir; multi = multiTouch;
@@ -288,7 +286,6 @@ public class TouchOverlay : Form {
                 sb.Append(Encoding.UTF8.GetString(buf, 0, r.Count));
                 if (r.EndOfMessage) {
                     string t = sb.ToString(); sb.Length = 0;
-                    if (gQueryId != 0 && t.StartsWith("{\"id\":" + gQueryId + ",")) gSwipeOk = t.Contains("\"value\":true") ? 1 : 0;
                     if (t.StartsWith("{\"id\":1,")) { Match mm = Regex.Match(t, "\"value\":([0-9.]+)"); if (mm.Success) dpr = double.Parse(mm.Groups[1].Value, CultureInfo.InvariantCulture); }
                 }
             }
@@ -320,43 +317,8 @@ public class TouchOverlay : Form {
         if (lastTs <= 0) lastTs = Stamp((uint)Environment.TickCount);
         Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchTouchEvent\",\"params\":{\"type\":\"" + type + "\",\"timestamp\":" + lastTs.ToString("0.000", CultureInfo.InvariantCulture) + ",\"touchPoints\":[" + sb + "]}}");
     }
-    const string SwipeProbe = "(function(x,y){let e=document.elementFromPoint(x,y);for(;e;e=e.parentElement){if(e.id==='pager')return true;const cs=getComputedStyle(e);const ta=cs.touchAction;if(ta==='none'||ta==='pan-y')return false;if((cs.overflowX==='auto'||cs.overflowX==='scroll')&&e.scrollWidth>e.clientWidth+1)return false;}return false;})";
-    void GestureBegin(PT p, uint tick) {
-        gAct = true; gx = p.X; gy = p.Y; gLastX = p.X; gt = tick; gState = 0; gSwipeOk = -1;
-        gQueryId = cmd++;
-        string expr = SwipeProbe + "(" + ((p.X - Left) / dpr).ToString("0.#", CultureInfo.InvariantCulture) + "," + ((p.Y - Top) / dpr).ToString("0.#", CultureInfo.InvariantCulture) + ")";
-        Send("{\"id\":" + gQueryId + ",\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"" + expr.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\"returnByValue\":true}}");
-    }
-    // true si este movimiento ya no se le pasa a la pagina (el deslizamiento de lado lo gestiona la capa)
-    bool GestureMove(PT p) {
-        if (!gAct) return false;
-        gLastX = p.X;
-        if (gState == 0) {
-            int dx = p.X - gx, dy = p.Y - gy;
-            if (Math.Abs(dx) > 12 || Math.Abs(dy) > 12) {
-                if (gSwipeOk == 0) gState = 2;
-                else if (gSwipeOk == 1) {
-                    if (Math.Abs(dx) > 1.2 * Math.Abs(dy)) {
-                        gState = 1;
-                        Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchTouchEvent\",\"params\":{\"type\":\"touchCancel\",\"touchPoints\":[]}}");
-                    } else gState = 2;
-                }
-            }
-        }
-        return gState == 1;
-    }
-    void GestureFinish() {
-        int dx = gLastX - gx; uint dt = unchecked((uint)Environment.TickCount - gt); if (dt < 1) dt = 1;
-        if (Math.Abs(dx) >= 40 || (Math.Abs(dx) >= 14 && Math.Abs(dx) / (double)dt > 0.35)) {
-            string key = dx < 0 ? "ArrowRight" : "ArrowLeft"; int vk = dx < 0 ? 39 : 37;
-            Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchKeyEvent\",\"params\":{\"type\":\"rawKeyDown\",\"key\":\"" + key + "\",\"code\":\"" + key + "\",\"windowsVirtualKeyCode\":" + vk + "}}");
-            Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchKeyEvent\",\"params\":{\"type\":\"keyUp\",\"key\":\"" + key + "\",\"code\":\"" + key + "\",\"windowsVirtualKeyCode\":" + vk + "}}");
-        }
-    }
-    void End(uint id, bool up) {
+    void End(uint id) {
         if (!pts.ContainsKey(id)) return;
-        if (gState == 1 && pts.Count == 1) { pts.Remove(id); if (up) GestureFinish(); gAct = false; gState = 0; return; }
-        gAct = false; gState = 0;
         if (pts.Count > 1) { Dispatch("touchMove", id); pts.Remove(id); }
         else { pts.Remove(id); Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchTouchEvent\",\"params\":{\"type\":\"touchEnd\",\"timestamp\":" + lastTs.ToString("0.000", CultureInfo.InvariantCulture) + ",\"touchPoints\":[]}}"); }
     }
@@ -368,20 +330,16 @@ public class TouchOverlay : Form {
             uint id = (uint)((long)m.WParam & 0xFFFF);
             int type;
             if (GetPointerType(id, out type) && type == 2) { // PT_TOUCH
-                if (msg == 0x24C || msg == 0x247) End(id, msg == 0x247);
+                if (msg == 0x24C || msg == 0x247) End(id);
                 else {
                     PINFO pi;
                     if (GetPointerInfo(id, out pi)) {
                         bool known = pts.ContainsKey(id);
                         lastTs = Stamp(pi.time);
                         if (!known && !multi && pts.Count > 0) { m.Result = IntPtr.Zero; return; } // un solo dedo: los demas se ignoran
-                        if (msg == 0x246) {
+                        if (msg == 0x246 || known) {
                             pts[id] = pi.px;
-                            if (pts.Count == 1) GestureBegin(pi.px, Environment.TickCount > 0 ? (uint)Environment.TickCount : 0);
-                            Dispatch("touchStart", uint.MaxValue);
-                        } else if (known) {
-                            pts[id] = pi.px;
-                            if (!(pts.Count == 1 && GestureMove(pi.px))) Dispatch("touchMove", uint.MaxValue);
+                            Dispatch(msg == 0x246 ? "touchStart" : "touchMove", uint.MaxValue);
                         }
                     }
                 }
