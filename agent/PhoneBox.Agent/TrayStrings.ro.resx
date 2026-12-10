@@ -45,4 +45,10 @@
     <data xml:space="preserve" name="autostartError">
         <value>Nu s-a putut modifica scurtătura de pornire: {0}</value>
     </data>
+    <data xml:space="preserve" name="touchMode">
+        <value>Mod desktop</value>
+    </data>
+    <data xml:space="preserve" name="touchModeError">
+        <value>Could not turn desktop mode on: {0}</value>
+    </data>
 </root>

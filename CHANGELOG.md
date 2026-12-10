@@ -6,7 +6,9 @@
 
 - Touch panel on a touch monitor, as a window of its own (`PhoneBoxAgent.exe --panel --display <monitor>`): the panel fills
   that monitor, receives the touch itself, never takes the focus from a game, does not move the mouse cursor and keeps the
-  mouse out of that monitor. `scripts/abrir-panel-monitor.ps1 -Toggle` turns this touch mode on and off.
+  mouse out of that monitor. It is called **Desktop mode**: a switch and a monitor list in Settings › General, and a checkbox in the tray
+  menu. The monitor is found from the touch mapping of Windows unless one is chosen. While it is touched the panel gets a higher GPU
+  and CPU priority (never the game's). `scripts/abrir-panel-monitor.ps1 -Toggle` still turns it on and off.
 
 ## 0.9.32 — 2026-11-27
 

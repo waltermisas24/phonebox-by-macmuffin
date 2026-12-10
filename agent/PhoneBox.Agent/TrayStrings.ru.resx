@@ -45,4 +45,10 @@
     <data xml:space="preserve" name="autostartError">
         <value>Не удалось изменить ярлык запуска: {0}</value>
     </data>
+    <data xml:space="preserve" name="touchMode">
+        <value>Режим рабочего стола</value>
+    </data>
+    <data xml:space="preserve" name="touchModeError">
+        <value>Could not turn desktop mode on: {0}</value>
+    </data>
 </root>

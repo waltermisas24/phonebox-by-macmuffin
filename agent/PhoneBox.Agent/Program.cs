@@ -375,6 +375,33 @@ app.MapPost("/api/phone/install", async (UpdateService upd) =>
 app.MapPost("/api/update/check", async (UpdateService upd) => { await upd.CheckAsync(); return Results.Json(upd.Status()); });
 app.MapPost("/api/update/apply", (UpdateService upd) => { _ = Task.Run(() => upd.ApplyAsync()); return Results.Accepted(); });
 
+#if WINDOWS
+// Settings › General › Desktop mode: the panel as a window of its own on a chosen monitor.
+app.MapGet("/api/desktop-mode", () => Results.Json(PhoneBox.Agent.Panel.DesktopMode.Describe()));
+app.MapPost("/api/desktop-mode", async (DesktopModeRequest body, AgentEndpoint endpoint) =>
+{
+    try
+    {
+        if (body.Monitor is { } m)
+        {
+            var known = System.Windows.Forms.Screen.AllScreens.Any(s => s.DeviceName.Equals(m, StringComparison.OrdinalIgnoreCase));
+            if (m.Length > 0 && !known) return Results.BadRequest(new { error = "unknown monitor" });
+            var changed = !m.Equals(PhoneBox.Agent.Panel.DesktopMode.SelectedMonitor, StringComparison.OrdinalIgnoreCase);
+            PhoneBox.Agent.Panel.DesktopMode.SelectedMonitor = m;
+            if (changed && body.On is null) await PhoneBox.Agent.Panel.DesktopMode.RestartAsync(endpoint.Port);
+        }
+        if (body.On is { } on)
+        {
+            if (on) PhoneBox.Agent.Panel.DesktopMode.Start(endpoint.Port);
+            else PhoneBox.Agent.Panel.DesktopMode.Stop();
+            await Task.Delay(1200);
+        }
+        return Results.Json(PhoneBox.Agent.Panel.DesktopMode.Describe());
+    }
+    catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+});
+#endif
+
 app.MapPost("/api/restart", (IHostApplicationLifetime life) =>
 {
     AppRestart.Requested = true;
@@ -1459,3 +1486,7 @@ public partial class Program
             ? KeySender.AccessibilityHint
             : "The shortcut failed. The agent log on the computer has the details.";
 }
+
+#if WINDOWS
+internal sealed record DesktopModeRequest(bool? On, string? Monitor);
+#endif

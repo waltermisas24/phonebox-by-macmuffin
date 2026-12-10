@@ -9,10 +9,41 @@ namespace PhoneBox.Agent.Panel;
 /// The touch panel as a program of its own: a window that shows the panel (http://127.0.0.1:port/panel/?device=...)
 /// full screen on one monitor, takes the touch itself and hands it to the panel as real touch input.
 /// It never takes the focus away from a game, does not move the mouse cursor and keeps the mouse out of that monitor.
-/// Started as  PhoneBoxAgent.exe --panel --display \\.\DISPLAY2 [--port 8765] [--device monitor] [--multitouch] [--allow-mouse]
+/// Started as  PhoneBoxAgent.exe --panel --display \\.\DISPLAY2 [--port 8765] [--device monitor] [--multitouch] [--allow-mouse] [--gpu-priority touch|normal|high]
 /// </summary>
 internal static class PanelApp
 {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct POINTER_DEVICE_INFO { public uint displayOrientation; public IntPtr device; public int pointerDeviceType; public IntPtr monitor; public uint startingCursorId; public ushort maxActiveContacts; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 520)] public string productString; }
+    [StructLayout(LayoutKind.Sequential)] struct DRECT { public int L, T, R, B; }
+    [DllImport("user32.dll", SetLastError = true)] static extern bool GetPointerDevices(ref uint count, [Out] POINTER_DEVICE_INFO[]? devices);
+    [DllImport("user32.dll")] static extern bool GetPointerDeviceRects(IntPtr device, out DRECT deviceRect, out DRECT displayRect);
+
+    /// <summary>The monitor the touch digitizer is mapped to by Windows (the touch monitor), or the first monitor that is not the main one.</summary>
+    public static Screen? FindTouchScreen()
+    {
+        var all = Screen.AllScreens;
+        try
+        {
+            uint n = 0;
+            if (GetPointerDevices(ref n, null) && n > 0)
+            {
+                var list = new POINTER_DEVICE_INFO[n];
+                if (GetPointerDevices(ref n, list))
+                    foreach (var d in list.Take((int)n))
+                    {
+                        if (d.pointerDeviceType != 3 && d.pointerDeviceType != 2) continue; // integrated or external touch
+                        if (!GetPointerDeviceRects(d.device, out _, out var disp)) continue;
+                        var cx = (disp.L + disp.R) / 2; var cy = (disp.T + disp.B) / 2;
+                        var hit = all.FirstOrDefault(s => s.Bounds.Contains(cx, cy));
+                        if (hit is { Primary: false }) return hit;
+                    }
+            }
+        }
+        catch { }
+        return all.FirstOrDefault(s => !s.Primary);
+    }
+
     public static void Run(string[] args)
     {
         string? Arg(string name) { var i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
@@ -23,7 +54,8 @@ internal static class PanelApp
         var port = int.TryParse(Arg("--port"), out var p) && p is > 0 and < 65536 ? p : 8765;
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
-        using var form = new PanelForm(Arg("--display"), port, device, args.Contains("--multitouch"), args.Contains("--allow-mouse"));
+        var boost = Arg("--gpu-priority") is { } gp && gp is "normal" or "high" ? gp : "touch";
+        using var form = new PanelForm(Arg("--display"), port, device, args.Contains("--multitouch"), args.Contains("--allow-mouse"), boost);
         Application.Run(form);
     }
 }
@@ -56,6 +88,13 @@ internal sealed class PanelForm : Form
     [DllImport("user32.dll")] static extern bool GetClipCursor(out RECT r);
     [DllImport("user32.dll")] static extern bool ClipCursor(ref RECT r);
     [DllImport("user32.dll", EntryPoint = "ClipCursor")] static extern bool ClipCursorNone(IntPtr r);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct PROCESSENTRY32 { public uint dwSize, cntUsage, th32ProcessID; public IntPtr th32DefaultHeapID; public uint th32ModuleID, cntThreads, th32ParentProcessID; public int pcPriClassBase; public uint dwFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile; }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snap, ref PROCESSENTRY32 e);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snap, ref PROCESSENTRY32 e);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("gdi32.dll")] static extern int D3DKMTSetProcessSchedulingPriorityClass(IntPtr process, int priorityClass);
     [DllImport("dcomp.dll")] static extern int DCompositionCreateDevice2(IntPtr renderingDevice, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IDCompositionDevice device);
 
     [ComImport, Guid("C37EA93A-E7AA-450D-B16F-9746CB0407F3"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -77,8 +116,10 @@ internal sealed class PanelForm : Form
     readonly int _port;
     readonly string _device;
     readonly bool _multi, _allowMouse;
+    readonly string _boostMode; // touch: higher GPU priority only while the panel is being touched; normal: never; high: always
+    DateTime _lastTouch = DateTime.MinValue;
+    bool _boosted;
     readonly System.Windows.Forms.Timer _tick = new() { Interval = 500 };
-    readonly NotifyIcon _tray = new();
     CoreWebView2Environment? _env;
     CoreWebView2CompositionController? _cc;
     IDCompositionDevice? _dcomp;
@@ -88,21 +129,15 @@ internal sealed class PanelForm : Form
     Rectangle _placed;
     DateTime _retryAt = DateTime.MaxValue;
 
-    public PanelForm(string? display, int port, string device, bool multi, bool allowMouse)
+    public PanelForm(string? display, int port, string device, bool multi, bool allowMouse, string boostMode)
     {
-        _display = display; _port = port; _device = device; _multi = multi; _allowMouse = allowMouse;
+        _display = display; _port = port; _device = device; _multi = multi; _allowMouse = allowMouse; _boostMode = boostMode;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
         BackColor = Color.Black;
         Text = "PhoneBox panel";
-        _tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
-        _tray.Text = "PhoneBox: modo táctil";
-        var menu = new ContextMenuStrip();
-        menu.Items.Add("Salir del modo táctil", null, (_, _) => Close());
-        _tray.ContextMenuStrip = menu;
-        _tray.Visible = true;
         _tick.Tick += (_, _) => OnTick();
     }
 
@@ -116,14 +151,14 @@ internal sealed class PanelForm : Form
     {
         var all = Screen.AllScreens;
         if (!string.IsNullOrEmpty(_display)) return all.FirstOrDefault(s => s.DeviceName.Equals(_display, StringComparison.OrdinalIgnoreCase));
-        return all.FirstOrDefault(s => !s.Primary);
+        return PanelApp.FindTouchScreen();
     }
 
     protected override async void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
         try { await InitAsync(); }
-        catch (Exception ex) { _tray.ShowBalloonTip(5000, "PhoneBox", "No se pudo abrir el panel: " + ex.Message, ToolTipIcon.Error); }
+        catch (Exception ex) { try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "phonebox-panel.log"), DateTime.Now + " " + ex + Environment.NewLine); } catch { } }
     }
 
     async Task InitAsync()
@@ -183,6 +218,9 @@ internal sealed class PanelForm : Form
         else SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x10 | 0x2 | 0x1); // keep on top
         if (DateTime.UtcNow >= _retryAt && _cc is not null) { _retryAt = DateTime.MaxValue; _cc.CoreWebView2.Reload(); }
         if (!_allowMouse) KeepMouseOut(t);
+        var want = _boostMode == "high" || (_boostMode == "touch" && (DateTime.UtcNow - _lastTouch).TotalSeconds < 4);
+        if (want != _boosted || (want && _ticks % 10 == 0) || (_boostMode == "normal" && _ticks % 20 == 0)) { _boosted = want; SetPanelPriority(want); }
+        _ticks++;
     }
 
     /// <summary>The mouse stays on the other monitors; if a game already limited it to its window, the game wins.</summary>
@@ -209,14 +247,51 @@ internal sealed class PanelForm : Form
         if (cur.L == others.Min(r => r.Left) && cur.T == others.Min(r => r.Top) && cur.R == others.Max(r => r.Right) && cur.B == others.Max(r => r.Bottom)) ClipCursorNone(IntPtr.Zero);
     }
 
+    /// <summary>
+    /// While a game takes the whole GPU the panel's frames wait for their turn and scrolling stutters. So that the game stays
+    /// the priority, the panel's own browser processes only get a higher GPU and CPU priority while a finger is on the panel
+    /// (and a few seconds after); the rest of the time they run at normal priority.
+    /// </summary>
+    void SetPanelPriority(bool high)
+    {
+        if (_cc is null) return;
+        uint root;
+        try { root = _cc.CoreWebView2.BrowserProcessId; } catch { return; }
+        var parents = new Dictionary<uint, uint>();
+        var snap = CreateToolhelp32Snapshot(0x2, 0);
+        if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return;
+        try
+        {
+            var e = new PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32>() };
+            for (var ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e)) parents[e.th32ProcessID] = e.th32ParentProcessID;
+        }
+        finally { CloseHandle(snap); }
+        var mine = new HashSet<uint> { root };
+        for (var grew = true; grew;)
+        {
+            grew = false;
+            foreach (var (pid, parent) in parents) if (!mine.Contains(pid) && mine.Contains(parent)) { mine.Add(pid); grew = true; }
+        }
+        foreach (var pid in mine)
+        {
+            try
+            {
+                using var proc = System.Diagnostics.Process.GetProcessById((int)pid);
+                D3DKMTSetProcessSchedulingPriorityClass(proc.Handle, high ? 4 : 2); // D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH / NORMAL
+                proc.PriorityClass = high ? System.Diagnostics.ProcessPriorityClass.AboveNormal : System.Diagnostics.ProcessPriorityClass.Normal;
+            }
+            catch { }
+        }
+    }
+
+    int _ticks;
+
     protected override void OnResize(EventArgs e) { base.OnResize(e); Fit(); }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _tick.Stop();
         ReleaseMouse();
-        _tray.Visible = false;
-        _tray.Dispose();
         try { _cc?.Close(); } catch { }
         base.OnFormClosed(e);
     }
@@ -244,6 +319,7 @@ internal sealed class PanelForm : Form
     {
         var id = (uint)((long)m.WParam & 0xFFFF);
         if (!GetPointerType(id, out var type) || type != PT_TOUCH || _cc is null || _env is null) return false;
+        _lastTouch = DateTime.UtcNow;
         if (!_multi && m.Msg == WM_POINTERDOWN && _activeId != 0 && _activeId != id) { m.Result = IntPtr.Zero; return true; }  // a second finger is ignored
         if (!_multi && m.Msg != WM_POINTERDOWN && _activeId != 0 && _activeId != id) { m.Result = IntPtr.Zero; return true; }
         if (m.Msg == WM_POINTERDOWN && _activeId == 0) _activeId = id;

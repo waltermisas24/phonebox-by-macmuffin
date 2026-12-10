@@ -134,7 +134,8 @@ public static class PbWin {
 '@
 [void][PbWin]::SetProcessDPIAware()   # pixeles reales, tambien con monitores a distinta escala
 
-$dir = Join-Path $env:LOCALAPPDATA 'PhoneBox'
+# fuera de AppData: algunas apps empaquetadas ven una copia propia de AppData y el acceso del escritorio no encontraria el script
+$dir = Join-Path $env:USERPROFILE 'PhoneBox-panel'
 $profile = Join-Path $dir 'panel-perfil'
 $link = Join-Path ([Environment]::GetFolderPath('Startup')) 'PhoneBox panel.lnk'
 $screens = @([Windows.Forms.Screen]::AllScreens)
@@ -462,7 +463,7 @@ while ($true) {
         try {
             $t = Resolve-Target
             if ($t -and (Get-PanelProcesses).Native.Count -eq 0 -and ((Get-Date) - $lastStart).TotalSeconds -gt 10) {
-                $na = '--panel --display "' + $t.DeviceName + '" --port ' + $Port + ' --device ' + $Device + $(if ($MultiTouch) { ' --multitouch' } else { '' }) + $(if ($AllowMouse) { ' --allow-mouse' } else { '' })
+                $na = '--panel ' + $(if ($Display -or $Monitor -ge 0) { '--display "' + $t.DeviceName + '" ' } else { '' }) + '--port ' + $Port + ' --device ' + $Device + $(if ($MultiTouch) { ' --multitouch' } else { '' }) + $(if ($AllowMouse) { ' --allow-mouse' } else { '' })
                 Start-Process -FilePath $native -ArgumentList $na
                 $lastStart = Get-Date
             }

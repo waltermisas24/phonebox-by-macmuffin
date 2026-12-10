@@ -45,4 +45,10 @@
     <data xml:space="preserve" name="autostartError">
         <value>未能更改啟動快捷方式: {0}</value>
     </data>
+    <data xml:space="preserve" name="touchMode">
+        <value>桌面模式</value>
+    </data>
+    <data xml:space="preserve" name="touchModeError">
+        <value>Could not turn desktop mode on: {0}</value>
+    </data>
 </root>

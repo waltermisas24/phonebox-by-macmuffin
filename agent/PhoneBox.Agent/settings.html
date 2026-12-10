@@ -578,6 +578,14 @@ nav a.on::before { color: var(--accent); }
       <div class="card" id="controlSettings"></div>
       <p class="lead" data-i18n="s.general.lead">Weather, night mode, display behaviour and the phone connection.</p>
 
+      <div class="card" id="deskCard" hidden>
+        <h3 data-i18n="s.desk.title">Desktop mode</h3>
+        <div class="row" style="margin-bottom:12px"><label class="switch"><input type="checkbox" id="deskOn"><span></span></label> <span data-i18n="s.desk.enable">Turn on desktop mode</span></div>
+        <div class="field" style="margin-top:10px"><label for="deskMonitor" data-i18n="s.desk.monitor">Monitor</label>
+          <select id="deskMonitor"></select></div>
+        <p class="hint" style="margin:8px 0 0" data-i18n="s.desk.hint">The panel fills a monitor as a window of its own.</p>
+      </div>
+
       <div class="card">
         <h3 data-i18n="s.weather.title">Weather</h3>
         <div class="field">
@@ -4332,6 +4340,40 @@ $('openPhone').onclick = async () => {
   } else toast(t('s.js.openingPanel'));
 };
 $('cityBtn').onclick = searchCity;
+
+// Desktop mode (Windows only): the panel as a window of its own on a chosen monitor.
+let deskBusy = false;
+function renderDesk(d) {
+  const sel = $('deskMonitor');
+  const opts = [h('option', { value: '' }, t('s.desk.auto') + (d.auto ? ' · ' + d.auto.replace('\\\\.\\', '') : ''))];
+  d.monitors.forEach((m, i) => opts.push(h('option', { value: m.id }, `${i + 1}: ${m.width}×${m.height}` + (m.primary ? ` (${t('s.desk.main')})` : '') + (m.touch ? ` (${t('s.desk.touch')})` : ''))));
+  sel.replaceChildren(...opts);
+  sel.value = d.monitor || '';
+  if (sel.value !== (d.monitor || '')) sel.value = '';
+  $('deskOn').checked = !!d.on;
+}
+async function deskSend(body) {
+  if (deskBusy) return;
+  deskBusy = true;
+  try {
+    const r = await fetch('/api/desktop-mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) toast(j.error || 'Error', true); else renderDesk(j);
+  } catch (e) { toast(String(e), true); }
+  deskBusy = false;
+}
+async function loadDesk() {
+  try {
+    const r = await fetch('/api/desktop-mode');
+    if (!r.ok) return;
+    $('deskCard').hidden = false;
+    renderDesk(await r.json());
+    $('deskOn').onchange = () => deskSend({ on: $('deskOn').checked });
+    $('deskMonitor').onchange = () => deskSend({ monitor: $('deskMonitor').value });
+    setInterval(async () => { if (!deskBusy && !document.hidden) { try { const x = await fetch('/api/desktop-mode'); if (x.ok) { const d = await x.json(); $('deskOn').checked = !!d.on; } } catch { } } }, 4000);
+  } catch { }
+}
+loadDesk();
 function renderUpdate(u) {
   const s = u.status;
   $('updCard').hidden = !u.installed;
