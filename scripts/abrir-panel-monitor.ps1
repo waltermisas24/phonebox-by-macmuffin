@@ -14,6 +14,8 @@
     .\abrir-panel-monitor.ps1 -Monitor 2            lo abre en el monitor 2 (queda en segundo plano)
     .\abrir-panel-monitor.ps1 -Monitor 2 -Install   ademas lo deja abriendose solo al iniciar sesion
     .\abrir-panel-monitor.ps1 -Stop                 lo cierra (panel y vigilante)
+    .\abrir-panel-monitor.ps1 -Toggle               modo tactil: si esta abierto lo cierra, si no lo abre (usa el monitor guardado)
+    .\abrir-panel-monitor.ps1 -Monitor 2 -Shortcut  crea en el escritorio el acceso 'Modo tactil PhoneBox' (-Toggle)
     .\abrir-panel-monitor.ps1 -Uninstall            quita el arranque automatico
 
 .PARAMETER Monitor
@@ -38,6 +40,8 @@ param(
     [switch]$Supervise,
     [switch]$AllowMouse,
     [switch]$Overlay,
+    [switch]$Toggle,
+    [switch]$Shortcut,
     [string]$Device = 'monitor',
     [int]$Port = 8765
 )
@@ -65,6 +69,13 @@ public static class PbWin {
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern bool GetClipCursor(out RECT r);
     [DllImport("user32.dll")] static extern bool ClipCursor(ref RECT r);
+    [DllImport("user32.dll", EntryPoint = "ClipCursor")] static extern bool ClipCursorNone(IntPtr r);
+
+    // Suelta el raton si lo tenemos limitado a este rectangulo (al apagar el modo tactil).
+    public static void ReleaseMouse(int l, int t, int r, int b) {
+        RECT cur; if (!GetClipCursor(out cur)) return;
+        if (cur.L == l && cur.T == t && cur.R == r && cur.B == b) ClipCursorNone(IntPtr.Zero);
+    }
 
     // Mantiene el raton dentro del rectangulo dado (el escritorio sin el monitor tactil) sin pisar a un juego que ya
     // lo haya limitado a su ventana: solo actua si el raton esta libre (limitado al escritorio entero) o ya a nuestro rectangulo.
@@ -137,9 +148,29 @@ function Get-PanelProcesses {
     [pscustomobject]@{ Edge = $edge; Watchers = $watch }
 }
 
+$cfgFile = Join-Path $dir 'panel-monitor.json'
+if ($Toggle) {
+    # modo tactil: el mismo acceso lo enciende y lo apaga; usa el monitor guardado la ultima vez
+    if (Test-Path $cfgFile) {
+        $c = Get-Content $cfgFile -Raw | ConvertFrom-Json
+        if (-not $Display -and $Monitor -lt 0) { $Display = [string]$c.display }
+        if ($c.device) { $Device = [string]$c.device }
+        if ($c.port) { $Port = [int]$c.port }
+    }
+    if ((Get-PanelProcesses).Watchers.Count -gt 0) { $Stop = $true }
+}
 if ($Stop) {
     $p = Get-PanelProcesses
     foreach ($w in $p.Watchers) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
+    # el limite del raton no se quita solo al cerrar el vigilante
+    $tt = if ($Display) { $screens | Where-Object { $_.DeviceName -eq $Display } | Select-Object -First 1 } elseif ($Monitor -ge 0 -and $Monitor -lt $screens.Count) { $screens[$Monitor] } else { $screens | Where-Object { -not $_.Primary } | Select-Object -First 1 }
+    if ($tt) {
+        $o = @($screens | Where-Object { $_.DeviceName -ne $tt.DeviceName })
+        if ($o.Count -gt 0) {
+            [PbWin]::ReleaseMouse(($o | ForEach-Object { $_.Bounds.Left } | Measure-Object -Minimum).Minimum, ($o | ForEach-Object { $_.Bounds.Top } | Measure-Object -Minimum).Minimum,
+                ($o | ForEach-Object { $_.Bounds.Right } | Measure-Object -Maximum).Maximum, ($o | ForEach-Object { $_.Bounds.Bottom } | Measure-Object -Maximum).Maximum)
+        }
+    }
     foreach ($e in $p.Edge) { Stop-Process -Id $e.ProcessId -Force -ErrorAction SilentlyContinue }
     Write-Host "Panel cerrado ($($p.Watchers.Count) vigilante(s), $($p.Edge.Count) proceso(s) de Edge)."
     return
@@ -318,6 +349,27 @@ public class TouchOverlay : Form {
     }
 }
 
+if ($Shortcut) {
+    $t = Resolve-Target
+    if (-not $t) { throw 'Conecta el monitor y elige cual con -Monitor N o -Display (ver -List).' }
+    if (-not $PSCommandPath) { throw 'Guarda el script en un archivo y ejecutalo desde ahi.' }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $copy = Join-Path $dir 'abrir-panel-monitor.ps1'
+    if ((Resolve-Path $PSCommandPath).Path -ne $copy) { Copy-Item $PSCommandPath $copy -Force }
+    [pscustomobject]@{ display = $t.DeviceName; device = $Device; port = $Port } | ConvertTo-Json | Set-Content $cfgFile -Encoding UTF8
+    $lnkPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Modo tactil PhoneBox.lnk'
+    $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($lnkPath)
+    $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $lnk.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$copy`" -Toggle"
+    $lnk.WorkingDirectory = $dir
+    $lnk.WindowStyle = 7
+    $lnk.Description = 'Enciende o apaga el modo tactil de PhoneBox'
+    $lnk.IconLocation = 'shell32.dll,22'
+    $lnk.Save()
+    Write-Host "Acceso creado en el escritorio: $lnkPath (un clic enciende el modo tactil, otro lo apaga)"
+    return
+}
+
 if ($DryRun) {
     $t = Resolve-Target
     if ($t) { Write-Host "Monitor elegido: $($t.DeviceName) $($t.Bounds.Width)x$($t.Bounds.Height) en ($($t.Bounds.X),$($t.Bounds.Y))"; Write-Host "Abriria: `"$browser`" $((Get-EdgeArgs $t.Bounds) -join ' ')" }
@@ -352,6 +404,7 @@ if (-not $Supervise) {
         $lnk.Save()
         Write-Host "Arranque automatico creado: $link"
     }
+    if ($t) { New-Item -ItemType Directory -Force $dir | Out-Null; [pscustomobject]@{ display = $t.DeviceName; device = $Device; port = $Port } | ConvertTo-Json | Set-Content $cfgFile -Encoding UTF8 }
     $old = Get-PanelProcesses
     foreach ($w in $old.Watchers) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList $argLine -WindowStyle Hidden
