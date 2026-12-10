@@ -45,4 +45,10 @@
     <data xml:space="preserve" name="autostartError">
         <value>Impossible de modifier le raccourci de démarrage: {0}</value>
     </data>
+    <data xml:space="preserve" name="touchMode">
+        <value>Mode bureau</value>
+    </data>
+    <data xml:space="preserve" name="touchModeError">
+        <value>Could not turn desktop mode on: {0}</value>
+    </data>
 </root>

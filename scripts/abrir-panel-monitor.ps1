@@ -1,29 +1,33 @@
 <#
 .SYNOPSIS
-  Abre el panel de PhoneBox en pantalla completa en un monitor concreto (por ejemplo un monitor portatil tactil).
+  Deja el panel de PhoneBox en pantalla completa en un monitor concreto (por ejemplo un monitor portatil tactil),
+  sin robar nunca el foco al juego o programa que estes usando en otra pantalla.
 
 .DESCRIPTION
-  El panel es una pagina del propio programa (http://127.0.0.1:8765/panel/). Este script la abre con Edge (o Chrome) en su
-  propia ventana de aplicacion, la lleva al monitor elegido y la pone a pantalla completa. Usa un perfil de navegador
-  aparte, asi que no toca tu Edge normal. No necesita administrador ni instalar nada.
+  El panel es una pagina del propio programa (http://127.0.0.1:8765/panel/). Este script la abre con Edge en modo quiosco
+  (pantalla completa, sin barras ni menus), la fija en el monitor elegido y la marca como ventana que NO se activa:
+  tocarla no le quita el foco a otra ventana (un juego, por ejemplo), no aparece en la barra de tareas ni en Alt+Tab y
+  queda por encima de la barra de Windows de ese monitor. Un vigilante escondido la vuelve a abrir si se cierra y la
+  recoloca si el monitor se reconecta. Usa un perfil de Edge aparte; no toca tu Edge normal. No pide administrador.
 
-    .\abrir-panel-monitor.ps1 -List                 muestra los monitores y su numero
-    .\abrir-panel-monitor.ps1 -Monitor 1            abre el panel en el monitor 1
-    .\abrir-panel-monitor.ps1 -Monitor 1 -Install   ademas lo deja abriendose solo al iniciar sesion en Windows
+    .\abrir-panel-monitor.ps1 -List                 muestra los monitores, con su numero y nombre
+    .\abrir-panel-monitor.ps1 -Monitor 2            lo abre en el monitor 2 (queda en segundo plano)
+    .\abrir-panel-monitor.ps1 -Monitor 2 -Install   ademas lo deja abriendose solo al iniciar sesion
+    .\abrir-panel-monitor.ps1 -Stop                 lo cierra (panel y vigilante)
+    .\abrir-panel-monitor.ps1 -Toggle               modo tactil: si esta abierto lo cierra, si no lo abre (usa el monitor guardado)
+    .\abrir-panel-monitor.ps1 -Monitor 2 -Shortcut  crea en el escritorio el acceso 'Modo tactil PhoneBox' (-Toggle)
     .\abrir-panel-monitor.ps1 -Uninstall            quita el arranque automatico
 
 .PARAMETER Monitor
-  Numero del monitor segun -List (0 es el primero de la lista). Por defecto, el primero que no sea el principal.
-.PARAMETER Windowed
-  Sin pantalla completa (ventana normal en ese monitor).
-.PARAMETER Install
-  Crea el acceso de arranque en la carpeta Inicio y copia este script a %LOCALAPPDATA%\PhoneBox.
-.PARAMETER Aislar
-  Aisla ese monitor del escritorio normal: el cursor del raton no puede entrar en el, y la ventana no sale en Alt+Tab ni
-  en la barra de tareas. El script se queda en segundo plano vigilando hasta que se cierra la ventana del panel.
-  Salida de emergencia: mantener pulsado Ctrl+Alt+Mayus libera el raton mientras lo tengas pulsado.
-.PARAMETER Port
-  Puerto de PhoneBox. Por defecto (0) se detecta solo: PhoneBox cambia de puerto si el 8765 esta ocupado por otro programa.
+  Numero del monitor segun -List. Por defecto, el primero que no sea el principal.
+.PARAMETER Display
+  Nombre del monitor segun -List (por ejemplo \\.\DISPLAY3). Con -Install se guarda este nombre, que es mas estable que el numero.
+.PARAMETER AllowMouse
+  Deja que el raton tambien entre al monitor tactil (por defecto no entra: ahi solo va el toque).
+.PARAMETER MultiTouch
+  Permite varios dedos a la vez (pellizco). Por defecto solo cuenta el primer dedo: un pulgar apoyado en la pantalla no abre la vista de paginas sin querer.
+.PARAMETER NoNative
+  Usa Edge con la capa tactil de este script aunque el programa instalado tenga su propia ventana del panel.
 .PARAMETER Device
   Nombre del dispositivo en PhoneBox (Ajustes > Telefonos): tiene sus propias paginas. Letras y numeros.
 .PARAMETER DryRun
@@ -32,13 +36,20 @@
 param(
     [switch]$List,
     [int]$Monitor = -1,
-    [switch]$Windowed,
+    [string]$Display = '',
     [switch]$Install,
-    [switch]$Aislar,
     [switch]$Uninstall,
+    [switch]$Stop,
     [switch]$DryRun,
+    [switch]$Supervise,
+    [switch]$AllowMouse,
+    [switch]$Overlay,
+    [switch]$NoNative,
+    [switch]$MultiTouch,
+    [switch]$Toggle,
+    [switch]$Shortcut,
     [string]$Device = 'monitor',
-    [int]$Port = 0
+    [int]$Port = 8765
 )
 $ErrorActionPreference = 'Stop'
 if ($Device -notmatch '^[A-Za-z0-9]{1,32}$') { throw 'Device: solo letras y numeros, hasta 32.' }
@@ -46,222 +57,456 @@ if ($Device -notmatch '^[A-Za-z0-9]{1,32}$') { throw 'Device: solo letras y nume
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class PbWin {
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
-    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
-    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
-    [DllImport("user32.dll", EntryPoint = "GetWindowLong")] public static extern int GetExStyle(IntPtr h, int idx);
-    [DllImport("user32.dll", EntryPoint = "SetWindowLong")] public static extern int SetExStyle(IntPtr h, int idx, int val);
-    [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
-    [DllImport("user32.dll", EntryPoint = "GetCursorPos")] public static extern bool GetPt(out PT p);
-    [StructLayout(LayoutKind.Sequential)] public struct PbRect { public int Left; public int Top; public int Right; public int Bottom; }
-    [DllImport("user32.dll", EntryPoint = "ClipCursor")] public static extern bool ClipTo(ref PbRect r);
-    [DllImport("user32.dll", EntryPoint = "ClipCursor")] public static extern bool ClipFree(IntPtr none);
-    [DllImport("user32.dll")] public static extern bool GetClipCursor(out PbRect r);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder sb, int n);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern bool GetClipCursor(out RECT r);
+    [DllImport("user32.dll")] static extern bool ClipCursor(ref RECT r);
+    [DllImport("user32.dll", EntryPoint = "ClipCursor")] static extern bool ClipCursorNone(IntPtr r);
+
+    // Suelta el raton si lo tenemos limitado a este rectangulo (al apagar el modo tactil).
+    public static void ReleaseMouse(int l, int t, int r, int b) {
+        RECT cur; if (!GetClipCursor(out cur)) return;
+        if (cur.L == l && cur.T == t && cur.R == r && cur.B == b) ClipCursorNone(IntPtr.Zero);
+    }
+
+    // Mantiene el raton dentro del rectangulo dado (el escritorio sin el monitor tactil) sin pisar a un juego que ya
+    // lo haya limitado a su ventana: solo actua si el raton esta libre (limitado al escritorio entero) o ya a nuestro rectangulo.
+    public static void KeepMouseIn(int l, int t, int r, int b, int vl, int vt, int vr, int vb) {
+        RECT cur; if (!GetClipCursor(out cur)) return;
+        bool free = cur.L == vl && cur.T == vt && cur.R == vr && cur.B == vb;
+        bool ours = cur.L == l && cur.T == t && cur.R == r && cur.B == b;
+        if (!free || ours) return;
+        RECT want = new RECT { L = l, T = t, R = r, B = b };
+        ClipCursor(ref want);
+    }
+
+    const int GWL_EXSTYLE = -20;
+    const int WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000;
+
+    // La ventana principal de Edge (la mas grande y visible) entre los procesos dados.
+    public static IntPtr Find(uint[] pids) {
+        var set = new HashSet<uint>(pids);
+        IntPtr best = IntPtr.Zero; long bestArea = 0;
+        EnumWindows((h, l) => {
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            if (!set.Contains(pid) || !IsWindowVisible(h)) return true;
+            var sb = new StringBuilder(64); GetClassName(h, sb, 64);
+            if (sb.ToString() != "Chrome_WidgetWin_1") return true;
+            RECT r; GetWindowRect(h, out r);
+            long area = (long)(r.R - r.L) * (r.B - r.T);
+            if (area > bestArea) { bestArea = area; best = h; }
+            return true;
+        }, IntPtr.Zero);
+        return best;
+    }
+
+    // true si la ventana no esta ya como debe: en el monitor, sin activarse, sin barra de tareas.
+    public static bool NeedsPin(IntPtr h, int x, int y, int w, int hh) {
+        RECT r; GetWindowRect(h, out r);
+        int ex = GetWindowLong(h, GWL_EXSTYLE);
+        bool style = (ex & WS_EX_NOACTIVATE) != 0 && (ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_APPWINDOW) == 0;
+        return !style || r.L != x || r.T != y || (r.R - r.L) != w || (r.B - r.T) != hh;
+    }
+
+    // Que tocarla no la active (no le quita el foco al juego), que no salga en la barra de tareas y que quede encima.
+    public static void Pin(IntPtr h, int x, int y, int w, int hh) {
+        ShowWindow(h, 4); // SW_SHOWNOACTIVATE
+        int ex = GetWindowLong(h, GWL_EXSTYLE);
+        SetWindowLong(h, GWL_EXSTYLE, (ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW);
+        // HWND_TOPMOST; SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW
+        SetWindowPos(h, new IntPtr(-1), x, y, w, hh, 0x10 | 0x20 | 0x40);
+    }
 }
 '@
-[void][PbWin]::SetProcessDPIAware()   # coordenadas en pixeles reales, tambien con monitores a distinta escala
+[void][PbWin]::SetProcessDPIAware()   # pixeles reales, tambien con monitores a distinta escala
 
+# fuera de AppData: algunas apps empaquetadas ven una copia propia de AppData y el acceso del escritorio no encontraria el script
+$dir = Join-Path $env:USERPROFILE 'PhoneBox-panel'
+$profile = Join-Path $dir 'panel-perfil'
+$link = Join-Path ([Environment]::GetFolderPath('Startup')) 'PhoneBox panel.lnk'
 $screens = @([Windows.Forms.Screen]::AllScreens)
+
 if ($List) {
     for ($i = 0; $i -lt $screens.Count; $i++) {
         $s = $screens[$i]
-        '{0}: {1}x{2} en ({3},{4}){5}' -f $i, $s.Bounds.Width, $s.Bounds.Height, $s.Bounds.X, $s.Bounds.Y, $(if ($s.Primary) { '  [principal]' } else { '' })
+        '{0}: {1}x{2} en ({3},{4})  {5}{6}' -f $i, $s.Bounds.Width, $s.Bounds.Height, $s.Bounds.X, $s.Bounds.Y, $s.DeviceName, $(if ($s.Primary) { '  [principal]' } else { '' })
     }
     return
 }
 
-$dir = Join-Path $env:LOCALAPPDATA 'PhoneBox'
-$startup = [Environment]::GetFolderPath('Startup')
-$link = Join-Path $startup 'PhoneBox panel.lnk'
+function Get-PanelProcesses {
+    # los procesos de Edge de nuestro perfil y los vigilantes de este script (excluyendose a si mismo)
+    $edge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile) })
+    $watch = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'abrir-panel-monitor' -and $_.CommandLine -match '-Supervise|-Overlay' })
+    $nat = @(Get-CimInstance Win32_Process -Filter "Name='PhoneBoxAgent.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match '--panel' })
+    [pscustomobject]@{ Edge = $edge; Watchers = $watch; Native = $nat }
+}
 
+$cfgFile = Join-Path $dir 'panel-monitor.json'
+if ($Toggle) {
+    # modo tactil: el mismo acceso lo enciende y lo apaga; usa el monitor guardado la ultima vez
+    if (Test-Path $cfgFile) {
+        $c = Get-Content $cfgFile -Raw | ConvertFrom-Json
+        if (-not $Display -and $Monitor -lt 0) { $Display = [string]$c.display }
+        if ($c.device) { $Device = [string]$c.device }
+        if ($c.port) { $Port = [int]$c.port }
+    }
+    $now = Get-PanelProcesses
+    if ($now.Watchers.Count -gt 0 -or $now.Native.Count -gt 0) { $Stop = $true }
+}
+if ($Stop) {
+    $p = Get-PanelProcesses
+    foreach ($w in $p.Watchers) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
+    # el limite del raton no se quita solo al cerrar el vigilante
+    $tt = if ($Display) { $screens | Where-Object { $_.DeviceName -eq $Display } | Select-Object -First 1 } elseif ($Monitor -ge 0 -and $Monitor -lt $screens.Count) { $screens[$Monitor] } else { $screens | Where-Object { -not $_.Primary } | Select-Object -First 1 }
+    if ($tt) {
+        $o = @($screens | Where-Object { $_.DeviceName -ne $tt.DeviceName })
+        if ($o.Count -gt 0) {
+            [PbWin]::ReleaseMouse(($o | ForEach-Object { $_.Bounds.Left } | Measure-Object -Minimum).Minimum, ($o | ForEach-Object { $_.Bounds.Top } | Measure-Object -Minimum).Minimum,
+                ($o | ForEach-Object { $_.Bounds.Right } | Measure-Object -Maximum).Maximum, ($o | ForEach-Object { $_.Bounds.Bottom } | Measure-Object -Maximum).Maximum)
+        }
+    }
+    foreach ($e in $p.Edge) { Stop-Process -Id $e.ProcessId -Force -ErrorAction SilentlyContinue }
+    foreach ($n in $p.Native) { Stop-Process -Id $n.ProcessId -Force -ErrorAction SilentlyContinue }
+    Write-Host "Panel cerrado ($($p.Watchers.Count) vigilante(s), $($p.Edge.Count) proceso(s) de Edge, $($p.Native.Count) ventana(s) propias)."
+    return
+}
 if ($Uninstall) {
     Remove-Item $link -ErrorAction SilentlyContinue
-    Write-Host 'Arranque automatico del panel quitado.'
+    Write-Host 'Arranque automatico del panel quitado. (Para cerrar el panel ahora: -Stop)'
     return
 }
 
-if ($Monitor -lt 0) {
-    $Monitor = 0
-    for ($i = 0; $i -lt $screens.Count; $i++) { if (-not $screens[$i].Primary) { $Monitor = $i; break } }
+function Resolve-Target {
+    $all = @([Windows.Forms.Screen]::AllScreens)
+    if ($Display) { return $all | Where-Object { $_.DeviceName -eq $Display } | Select-Object -First 1 }
+    if ($Monitor -ge 0) { if ($Monitor -lt $all.Count) { return $all[$Monitor] } else { return $null } }
+    return $all | Where-Object { -not $_.Primary } | Select-Object -First 1
 }
 
-if ($Install) {
-    if (-not $PSCommandPath) { throw 'Guarda el script en un archivo y ejecutalo desde ahi para usar -Install.' }
+# La ventana propia del programa (PhoneBoxAgent.exe --panel, version 0.9.33 o mas) recibe el toque ella misma: es lo
+# normal. Si el programa instalado es mas viejo, se usa Edge con la capa tactil de este script.
+function Get-NativePanelExe {
+    $cands = @()
+    $run = Get-CimInstance Win32_Process -Filter "Name='PhoneBoxAgent.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -notmatch '--panel' -and $_.ExecutablePath }
+    foreach ($r in $run) { $cands += $r.ExecutablePath }
+    $cands += (Join-Path $env:LOCALAPPDATA 'PhoneBox\app\PhoneBoxAgent.exe')
+    foreach ($c in $cands) {
+        if (-not (Test-Path $c)) { continue }
+        try { if ([version](Get-Item $c).VersionInfo.FileVersion -ge [version]'0.9.33') { return $c } } catch { }
+    }
+    return $null
+}
+$native = if ($NoNative) { $null } else { Get-NativePanelExe }
+$browser = @(
+    "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+    "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $browser -and -not $native) { throw 'No encontre Microsoft Edge (viene con Windows 10/11).' }
+$url = "http://127.0.0.1:$Port/panel/?device=$Device"
+
+function Get-EdgeArgs($b) {
+    @('--kiosk', $url, '--edge-kiosk-type=fullscreen', "--user-data-dir=`"$profile`"", "--window-position=$($b.X),$($b.Y)",
+      '--no-first-run', '--no-default-browser-check', '--disable-pinch', '--overscroll-history-navigation=0',
+      '--disable-features=Translate', '--noerrdialogs', '--disable-session-crashed-bubble', '--remote-debugging-port=0')
+}
+
+# ---- Capa tactil (escondida) ----
+# Windows activa la ventana que se toca y convierte el toque en movimiento de raton: un juego se minimiza y el cursor
+# salta. Esta capa transparente recibe el toque ella sola (no se activa y, al tratar el toque como toque, Windows no lo
+# convierte en raton) y se lo pasa al panel por el protocolo de depuracion de Edge (solo en 127.0.0.1).
+if ($Overlay) {
+    $om = New-Object Threading.Mutex($false, "Local\PhoneBoxPanelTouch-$Device")
+    if (-not $om.WaitOne(0)) { return }
+    Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.WebSockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+
+public class TouchOverlay : Form {
+    [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct PINFO {
+        public int type; public uint id, frame, flags; public IntPtr dev, hwnd;
+        public PT px, him, pxRaw, himRaw; public uint time, hist; public int input; public uint keys; public ulong perf; public int btn;
+    }
+    [DllImport("user32.dll")] static extern bool GetPointerType(uint id, out int t);
+    [DllImport("user32.dll")] static extern bool GetPointerInfo(uint id, out PINFO p);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
+
+    string profile; ClientWebSocket ws; double dpr = 1; int cmd = 10; bool multi;
+    SortedDictionary<uint, PT> pts = new SortedDictionary<uint, PT>();
+    System.Collections.Concurrent.BlockingCollection<string> queue = new System.Collections.Concurrent.BlockingCollection<string>(2000);
+    double lastTs = 0;
+
+    public TouchOverlay(string profileDir, bool multiTouch) {
+        profile = profileDir; multi = multiTouch;
+        Thread sender = new Thread(SendLoop); sender.IsBackground = true; sender.Start();
+        FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true;
+        StartPosition = FormStartPosition.Manual; BackColor = Color.Black; Opacity = 0.01;
+    }
+    protected override CreateParams CreateParams { get { CreateParams cp = base.CreateParams; cp.ExStyle |= 0x08000000 | 0x80; return cp; } }
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    public void Place(int x, int y, int w, int h) {
+        SetWindowPos(Handle, new IntPtr(-1), x, y, w, h, 0x10 | 0x40); // topmost, sin activar
+    }
+    public bool Connected { get { return ws != null && ws.State == WebSocketState.Open; } }
+
+    public void Tick() {
+        if (Connected) return;
+        try { Connect(); } catch { Drop(); }
+    }
+    void Drop() { try { if (ws != null) ws.Abort(); } catch { } ws = null; pts.Clear(); }
+
+    void Connect() {
+        string f = Path.Combine(profile, "DevToolsActivePort");
+        if (!File.Exists(f)) return;
+        string port = File.ReadAllLines(f)[0].Trim();
+        HttpWebRequest rq = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/json/list");
+        rq.Timeout = 1500;
+        string json;
+        using (WebResponse rs = rq.GetResponse()) using (StreamReader sr = new StreamReader(rs.GetResponseStream())) json = sr.ReadToEnd();
+        Match m = Regex.Match(json, "\"url\":\\s*\"[^\"]*/panel/[^\"]*\"[^{}]*?\"webSocketDebuggerUrl\":\\s*\"([^\"]+)\"");
+        if (!m.Success) return;
+        ClientWebSocket c = new ClientWebSocket();
+        CancellationTokenSource cts = new CancellationTokenSource(2500);
+        c.ConnectAsync(new Uri(m.Groups[1].Value), cts.Token).Wait();
+        ws = c;
+        Thread t = new Thread(delegate() { Rx(c); }); t.IsBackground = true; t.Start();
+        Send("{\"id\":1,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"window.devicePixelRatio\"}}");
+    }
+    void Rx(ClientWebSocket c) {
+        byte[] buf = new byte[65536]; StringBuilder sb = new StringBuilder();
+        try {
+            while (c.State == WebSocketState.Open) {
+                WebSocketReceiveResult r = c.ReceiveAsync(new ArraySegment<byte>(buf), CancellationToken.None).Result;
+                if (r.MessageType == WebSocketMessageType.Close) break;
+                sb.Append(Encoding.UTF8.GetString(buf, 0, r.Count));
+                if (r.EndOfMessage) {
+                    string t = sb.ToString(); sb.Length = 0;
+                    if (t.StartsWith("{\"id\":1,")) { Match mm = Regex.Match(t, "\"value\":([0-9.]+)"); if (mm.Success) dpr = double.Parse(mm.Groups[1].Value, CultureInfo.InvariantCulture); }
+                }
+            }
+        } catch { }
+    }
+    // Los toques se envian desde su propio hilo, en orden: la ventana nunca espera a la red.
+    void Send(string s) { if (!queue.TryAdd(s)) { string x; queue.TryTake(out x); queue.TryAdd(s); } }
+    void SendLoop() {
+        foreach (string s in queue.GetConsumingEnumerable()) {
+            ClientWebSocket c = ws; if (c == null || c.State != WebSocketState.Open) continue;
+            try { c.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(s)), WebSocketMessageType.Text, true, CancellationToken.None).Wait(1500); }
+            catch { Drop(); }
+        }
+    }
+    // Hora real del toque (segundos desde 1970), para que Edge calcule bien la velocidad del deslizamiento.
+    static double Stamp(uint tickMs) {
+        uint ago = unchecked((uint)Environment.TickCount - tickMs); if (ago > 1000) ago = 0;
+        return (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds - ago / 1000.0;
+    }
+    void Dispatch(string type, uint skip) {
+        StringBuilder sb = new StringBuilder(); bool first = true;
+        foreach (KeyValuePair<uint, PT> kv in pts) {
+            if (kv.Key == skip) continue;
+            if (!first) sb.Append(','); first = false;
+            sb.Append("{\"x\":").Append(((kv.Value.X - Left) / dpr).ToString("0.##", CultureInfo.InvariantCulture))
+              .Append(",\"y\":").Append(((kv.Value.Y - Top) / dpr).ToString("0.##", CultureInfo.InvariantCulture))
+              .Append(",\"id\":").Append(kv.Key).Append('}');
+        }
+        if (lastTs <= 0) lastTs = Stamp((uint)Environment.TickCount);
+        Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchTouchEvent\",\"params\":{\"type\":\"" + type + "\",\"timestamp\":" + lastTs.ToString("0.000", CultureInfo.InvariantCulture) + ",\"touchPoints\":[" + sb + "]}}");
+    }
+    void End(uint id) {
+        if (!pts.ContainsKey(id)) return;
+        if (pts.Count > 1) { Dispatch("touchMove", id); pts.Remove(id); }
+        else { pts.Remove(id); Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchTouchEvent\",\"params\":{\"type\":\"touchEnd\",\"timestamp\":" + lastTs.ToString("0.000", CultureInfo.InvariantCulture) + ",\"touchPoints\":[]}}"); }
+    }
+
+    protected override void WndProc(ref Message m) {
+        int msg = m.Msg;
+        if (msg == 0x21) { m.Result = new IntPtr(3); return; } // WM_MOUSEACTIVATE: nunca activar
+        if (msg == 0x245 || msg == 0x246 || msg == 0x247 || msg == 0x24C) {
+            uint id = (uint)((long)m.WParam & 0xFFFF);
+            int type;
+            if (GetPointerType(id, out type) && type == 2) { // PT_TOUCH
+                if (msg == 0x24C || msg == 0x247) End(id);
+                else {
+                    PINFO pi;
+                    if (GetPointerInfo(id, out pi)) {
+                        bool known = pts.ContainsKey(id);
+                        lastTs = Stamp(pi.time);
+                        if (!known && !multi && pts.Count > 0) { m.Result = IntPtr.Zero; return; } // un solo dedo: los demas se ignoran
+                        if (msg == 0x246 || known) {
+                            pts[id] = pi.px;
+                            Dispatch(msg == 0x246 ? "touchStart" : "touchMove", uint.MaxValue);
+                        }
+                    }
+                }
+                m.Result = IntPtr.Zero; return; // sin DefWindowProc: Windows no lo convierte en raton
+            }
+        }
+        base.WndProc(ref m);
+    }
+}
+'@
+    [void][PbWin]::SetProcessDPIAware()
+    $form = New-Object TouchOverlay($profile, [bool]$MultiTouch)
+    $form.Show()
+    $n = 0
+    while ($true) {
+        [Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 4
+        $n++
+        if ($n % 125 -eq 0) {    # cada ~0,5 s
+            try {
+                $t = Resolve-Target
+                if ($t) { $b = $t.Bounds; $form.Place($b.X, $b.Y, $b.Width, $b.Height); $form.Tick() }
+            } catch { }
+        }
+    }
+}
+
+if ($Shortcut) {
+    $t = Resolve-Target
+    if (-not $t) { throw 'Conecta el monitor y elige cual con -Monitor N o -Display (ver -List).' }
+    if (-not $PSCommandPath) { throw 'Guarda el script en un archivo y ejecutalo desde ahi.' }
     New-Item -ItemType Directory -Force $dir | Out-Null
     $copy = Join-Path $dir 'abrir-panel-monitor.ps1'
     if ((Resolve-Path $PSCommandPath).Path -ne $copy) { Copy-Item $PSCommandPath $copy -Force }
-    $args2 = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$copy`" -Monitor $Monitor -Device $Device" + $(if ($Port -gt 0) { " -Port $Port" } else { '' }) + $(if ($Windowed) { ' -Windowed' } else { '' }) + $(if ($Aislar) { ' -Aislar' } else { '' })
-    if ($DryRun) { Write-Host "Crearia $link -> powershell.exe $args2"; return }
-    $shell = New-Object -ComObject WScript.Shell
-    $lnk = $shell.CreateShortcut($link)
-    $lnk.TargetPath = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
-    $lnk.Arguments = $args2
+    [pscustomobject]@{ display = $t.DeviceName; device = $Device; port = $Port } | ConvertTo-Json | Set-Content $cfgFile -Encoding UTF8
+    $lnkPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Modo tactil PhoneBox.lnk'
+    $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($lnkPath)
+    $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $lnk.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$copy`" -Toggle"
     $lnk.WorkingDirectory = $dir
     $lnk.WindowStyle = 7
-    $lnk.Description = 'Panel de PhoneBox en el monitor'
+    $lnk.Description = 'Enciende o apaga el modo tactil de PhoneBox'
+    $lnk.IconLocation = 'shell32.dll,22'
     $lnk.Save()
-    Write-Host "Arranque automatico creado: $link"
+    Write-Host "Acceso creado en el escritorio: $lnkPath (un clic enciende el modo tactil, otro lo apaga)"
+    return
 }
 
-# el visor propio (tools/panel-host, se instala con instalar.ps1): una ventana que nunca toma el foco, para que un toque
-# en el panel no saque de un juego a pantalla completa. Si no esta, se usa el navegador (Edge viene con Windows 10/11).
-$hostExe = Join-Path $dir 'panel-host\PhoneBoxPanel.exe'
-$useHost = (Test-Path $hostExe) -and -not $Windowed
-# el navegador: Edge viene con Windows 10/11; Chrome si no hay Edge
-$browser = @(
-    "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
-    "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
-    "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
-    "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
-) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $browser -and -not $useHost) { throw 'No encontre Microsoft Edge ni Google Chrome.' }
-
-# si el monitor no esta conectado (por ejemplo al iniciar sesion), esperar un poco y, si no aparece, no abrir nada
-$deadline = (Get-Date).AddSeconds($(if ($Install -or $DryRun) { 0 } else { 60 }))
-while ($Monitor -ge @([Windows.Forms.Screen]::AllScreens).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 3 }
-$screens = @([Windows.Forms.Screen]::AllScreens)
-if ($Monitor -ge $screens.Count) {
-    if ($DryRun -or $Install) { Write-Host "El monitor $Monitor no esta conectado ahora; el panel se abrira cuando lo este al iniciar sesion." }
-    else { Write-Host "El monitor $Monitor no esta conectado: no se abre el panel." }
-    if (-not $Install) { return }
+if ($DryRun) {
+    $t = Resolve-Target
+    if ($t) { Write-Host "Monitor elegido: $($t.DeviceName) $($t.Bounds.Width)x$($t.Bounds.Height) en ($($t.Bounds.X),$($t.Bounds.Y))"; Write-Host "Abriria: `"$browser`" $((Get-EdgeArgs $t.Bounds) -join ' ')" }
+    else { Write-Host 'El monitor elegido no esta conectado ahora.' }
+    if ($Install) { Write-Host "Crearia $link con -Supervise -Display $(if ($t) { $t.DeviceName } else { '(el elegido)' })" }
+    return
 }
-if ($Monitor -lt $screens.Count) { $target = $screens[$Monitor].Bounds }
 
-# puerto de PhoneBox: el de -Port, o el primero que escuche el proceso PhoneBoxAgent y sirva /panel/
-$fixedPort = $Port
-function Find-PhoneBoxPort {
-    if ($fixedPort -gt 0) { return $fixedPort }
-    $ids = @(Get-Process -Name 'PhoneBoxAgent' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-    if (-not $ids) { return 0 }
-    $ports = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess -and $_.LocalAddress -in '127.0.0.1', '0.0.0.0', '::' } | ForEach-Object { $_.LocalPort } | Sort-Object -Unique)
-    foreach ($pt in $ports) {
-        try { if ((Invoke-WebRequest "http://127.0.0.1:$pt/panel/" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200) { return $pt } } catch { }
+# Arranque normal desde la consola: dejar un vigilante escondido y salir.
+if (-not $Supervise) {
+    $t = Resolve-Target
+    if ($Install) {
+        if (-not $t) { throw 'Conecta el monitor y vuelve a ejecutar con -Install (el monitor elegido no esta conectado).' }
+        if (-not $PSCommandPath) { throw 'Guarda el script en un archivo y ejecutalo desde ahi para usar -Install.' }
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $copy = Join-Path $dir 'abrir-panel-monitor.ps1'
+        if ((Resolve-Path $PSCommandPath).Path -ne $copy) { Copy-Item $PSCommandPath $copy -Force }
+        $script = $copy
+        $Display = $t.DeviceName
+    } else { $script = $PSCommandPath }
+    if (-not $t) { Write-Host 'El monitor elegido no esta conectado; el vigilante esperara a que lo este.' }
+    $argLine = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" -Supervise -Device $Device -Port $Port" +
+        $(if ($Display) { " -Display `"$Display`"" } elseif ($Monitor -ge 0) { " -Monitor $Monitor" } else { '' }) +
+        $(if ($AllowMouse) { ' -AllowMouse' } else { '' }) + $(if ($MultiTouch) { ' -MultiTouch' } else { '' }) + $(if ($NoNative) { ' -NoNative' } else { '' })
+    if ($Install) {
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+        $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $lnk.Arguments = $argLine
+        $lnk.WorkingDirectory = $dir
+        $lnk.WindowStyle = 7
+        $lnk.Description = 'Panel de PhoneBox en el monitor'
+        $lnk.Save()
+        Write-Host "Arranque automatico creado: $link"
     }
-    return 0
+    if ($t) { New-Item -ItemType Directory -Force $dir | Out-Null; [pscustomobject]@{ display = $t.DeviceName; device = $Device; port = $Port } | ConvertTo-Json | Set-Content $cfgFile -Encoding UTF8 }
+    $old = Get-PanelProcesses
+    foreach ($w in $old.Watchers) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList $argLine -WindowStyle Hidden
+    Write-Host "Panel en marcha en $(if ($t) { $t.DeviceName } else { 'el monitor elegido' }). Para cerrarlo: -Stop"
+    return
 }
-$found = Find-PhoneBoxPort
-$Port = if ($found -gt 0) { $found } else { 8765 }
-$url = "http://127.0.0.1:$Port/panel/?device=$Device"
-$profile = Join-Path $dir 'panel-perfil'
-$x = if ($target) { $target.X + 60 } else { 0 }
-$y = if ($target) { $target.Y + 60 } else { 0 }
-$flags = @("--app=$url", "--user-data-dir=`"$profile`"", "--window-position=$x,$y", '--window-size=900,500',
-    '--overscroll-history-navigation=0', '--disable-pinch', '--no-first-run', '--no-default-browser-check', '--disable-features=Translate')
-if ($DryRun -and $useHost) { Write-Host "Abriria el visor: `"$hostExe`" --url $url --monitor $Monitor" }
-if ($DryRun) { if (-not $useHost) { Write-Host "Abriria: `"$browser`" $($flags -join ' ')" }; if ($target) { Write-Host "En el monitor ${Monitor}: $($target.Width)x$($target.Height) en ($($target.X),$($target.Y)) $(if (-not $Windowed) { '+ pantalla completa' })" }; return }
-if ($Install -and -not $target) { return }
 
-# esperar al programa (el panel no carga sin el)
-$until = (Get-Date).AddSeconds(90)
-while ($found -le 0) {
-    if ((Get-Date) -gt $until) { throw 'PhoneBox no responde. Abrelo desde el menu Inicio y repite.' }
-    Start-Sleep -Seconds 2
-    $found = Find-PhoneBoxPort
-}
-$Port = $found
-$url = "http://127.0.0.1:$Port/panel/?device=$Device"
-$flags[0] = "--app=$url"
-Write-Host "PhoneBox en el puerto $Port."
-
-if ($useHost) {
-    $p = Start-Process -FilePath $hostExe -ArgumentList '--url', $url, '--monitor', $Monitor -PassThru
-    $hwnd = [IntPtr]::Zero
-    # es una ventana de herramientas: Windows no la da como ventana principal del proceso, se busca por su titulo
-    # ([NullString]::Value y no $null: PowerShell pasaria $null como texto vacio)
-    for ($n = 0; $n -lt 60 -and $hwnd -eq [IntPtr]::Zero; $n++) { Start-Sleep -Milliseconds 500; $hwnd = [PbWin]::FindWindow([NullString]::Value, 'PhoneBox panel') }
-    if ($hwnd -eq [IntPtr]::Zero) { Write-Host 'La ventana no aparecio a tiempo.'; return }
-} else {
-    New-Item -ItemType Directory -Force $profile | Out-Null
-    $p = Start-Process -FilePath $browser -ArgumentList $flags -PassThru
-    # la ventana de la aplicacion: la del proceso que usa nuestro perfil
-    $hwnd = [IntPtr]::Zero
-    for ($n = 0; $n -lt 60 -and $hwnd -eq [IntPtr]::Zero; $n++) {
-        Start-Sleep -Milliseconds 500
-        foreach ($proc in Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($browser)) -ErrorAction SilentlyContinue) {
-            if ($proc.MainWindowHandle -ne [IntPtr]::Zero -and $proc.MainWindowTitle) {
-                $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.Id)" -ErrorAction SilentlyContinue).CommandLine
-                if ($cmd -and $cmd.Contains($profile)) { $hwnd = $proc.MainWindowHandle; break }
+# ---- Vigilante (escondido) ----
+$mutex = New-Object Threading.Mutex($false, "Local\PhoneBoxPanel-$Device")
+if (-not $mutex.WaitOne(0)) { return }
+New-Item -ItemType Directory -Force $profile | Out-Null
+$lastStart = [datetime]::MinValue
+$tick = 0
+while ($true) {
+    if ($native) {
+        # la ventana propia se ocupa del toque, del foco y del raton; aqui solo se vigila que siga abierta
+        try {
+            $t = Resolve-Target
+            if ($t -and (Get-PanelProcesses).Native.Count -eq 0 -and ((Get-Date) - $lastStart).TotalSeconds -gt 10) {
+                $na = '--panel ' + $(if ($Display -or $Monitor -ge 0) { '--display "' + $t.DeviceName + '" ' } else { '' }) + '--port ' + $Port + ' --device ' + $Device + $(if ($MultiTouch) { ' --multitouch' } else { '' }) + $(if ($AllowMouse) { ' --allow-mouse' } else { '' })
+                Start-Process -FilePath $native -ArgumentList $na
+                $lastStart = Get-Date
             }
-        }
+        } catch { }
+        Start-Sleep -Seconds 2
+        continue
     }
-    if ($hwnd -eq [IntPtr]::Zero) { Write-Host 'La ventana no aparecio a tiempo.'; return }
-    # al monitor elegido (pixeles reales), cubriendolo entero
-    [void][PbWin]::ShowWindow($hwnd, 9)
-    [void][PbWin]::SetWindowPos($hwnd, [IntPtr]::Zero, $target.X, $target.Y, $target.Width, $target.Height, 0x0040)
-    if (-not $Windowed) {
-        [void][PbWin]::SetForegroundWindow($hwnd)
-        Start-Sleep -Milliseconds 400
-        [PbWin]::keybd_event(0x7A, 0, 0, [UIntPtr]::Zero)    # F11: pantalla completa
-        [PbWin]::keybd_event(0x7A, 0, 2, [UIntPtr]::Zero)
-    }
-}
-Write-Host "Panel abierto en el monitor $Monitor."
-
-if ($Aislar) {
-    if (-not $useHost) {
-        Start-Sleep -Milliseconds 800   # que termine la pantalla completa antes de tocar los estilos
-        # fuera de Alt+Tab y de la barra de tareas: ventana de herramientas, sin boton de aplicacion y sin tomar el foco
-        $ex = [PbWin]::GetExStyle($hwnd, -20)
-        $ex = ($ex -bor 0x00000080 -bor 0x08000000) -band (-bnot 0x00040000)
-        [void][PbWin]::ShowWindow($hwnd, 0)
-        [void][PbWin]::SetExStyle($hwnd, -20, $ex)
-        [void][PbWin]::ShowWindow($hwnd, 4)
-        [void][PbWin]::SetWindowPos($hwnd, [IntPtr]::Zero, $target.X, $target.Y, $target.Width, $target.Height, 0x0054)
-    }
-
-    # zonas por las que SI puede andar el raton: el resto de monitores
-    $others = @([Windows.Forms.Screen]::AllScreens | Where-Object { $_.Bounds -ne $target } | ForEach-Object { $_.Bounds })
-    if ($others.Count -eq 0) { Write-Host 'No hay otro monitor: no se puede aislar el raton.'; return }
-    $box = [Drawing.Rectangle]::FromLTRB(($others | ForEach-Object { $_.Left } | Measure-Object -Minimum).Minimum, ($others | ForEach-Object { $_.Top } | Measure-Object -Minimum).Minimum,
-        ($others | ForEach-Object { $_.Right } | Measure-Object -Maximum).Maximum, ($others | ForEach-Object { $_.Bottom } | Measure-Object -Maximum).Maximum)
-    # Si el monitor del panel no queda dentro de esa zona, se encierra el cursor en ella (ClipCursor): al llegar al borde
-    # simplemente se para, sin rebotes, y un toque en la pantalla tampoco puede arrastrarlo alli. Si el monitor queda en
-    # medio de los otros, no se puede encerrar y se devuelve el cursor a donde estaba.
-    $clip = -not $box.IntersectsWith($target)
-    $rc = New-Object PbWin+PbRect
-    $rc.Left = $box.Left; $rc.Top = $box.Top; $rc.Right = $box.Right; $rc.Bottom = $box.Bottom
-
-    Write-Host "Aislamiento activo ($(if ($clip) { 'cursor encerrado' } else { 'cursor devuelto' })). Mantener Ctrl+Alt+Mayus libera el raton."
-    $pt = New-Object PbWin+PT
-    $last = $null; $tick = 0
     try {
-        while ([PbWin]::IsWindow($hwnd)) {
-            Start-Sleep -Milliseconds 20
-            # salida de emergencia: Ctrl + Alt + Mayus pulsados a la vez
-            if (([PbWin]::GetAsyncKeyState(0x11) -band 0x8000) -and ([PbWin]::GetAsyncKeyState(0x12) -band 0x8000) -and ([PbWin]::GetAsyncKeyState(0x10) -band 0x8000)) {
-                [void][PbWin]::ClipFree([IntPtr]::Zero); continue
+        $t = Resolve-Target
+        # el raton no entra al monitor tactil: ahi solo va el toque (cada medio segundo; un juego que limite el raton a su ventana manda)
+        if ($t -and -not $AllowMouse) {
+            $others = @([Windows.Forms.Screen]::AllScreens | Where-Object { $_.DeviceName -ne $t.DeviceName })
+            if ($others.Count -gt 0) {
+                $l = ($others | ForEach-Object { $_.Bounds.Left } | Measure-Object -Minimum).Minimum
+                $tp = ($others | ForEach-Object { $_.Bounds.Top } | Measure-Object -Minimum).Minimum
+                $r = ($others | ForEach-Object { $_.Bounds.Right } | Measure-Object -Maximum).Maximum
+                $bt = ($others | ForEach-Object { $_.Bounds.Bottom } | Measure-Object -Maximum).Maximum
+                $tb = $t.Bounds
+                $overlap = ($tb.Left -lt $r) -and ($tb.Right -gt $l) -and ($tb.Top -lt $bt) -and ($tb.Bottom -gt $tp)
+                $v = [Windows.Forms.SystemInformation]::VirtualScreen
+                if (-not $overlap) { [PbWin]::KeepMouseIn($l, $tp, $r, $bt, $v.Left, $v.Top, $v.Right, $v.Bottom) }
             }
-            # algunos programas sueltan el encierro: cada ~100 ms se mira el que hay y solo se vuelve a poner si deja
-            # entrar en el monitor del panel (sin encierro, Windows da todo el escritorio). Un juego que encierra el
-            # cursor en su ventana, dentro de la zona permitida, se respeta.
-            if ($clip -and ($tick++ % 5 -eq 0)) {
-                $cur = New-Object PbWin+PbRect
-                if (-not [PbWin]::GetClipCursor([ref]$cur) -or [Drawing.Rectangle]::FromLTRB($cur.Left, $cur.Top, $cur.Right, $cur.Bottom).IntersectsWith($target)) { [void][PbWin]::ClipTo([ref]$rc) }
-            }
-            [void][PbWin]::GetPt([ref]$pt)
-            if (-not $target.Contains($pt.X, $pt.Y)) {
-                # un toque en el panel manda el cursor al punto tocado y el encierro lo deja en un borde: salto grande y
-                # justo en el borde de la zona. Un raton no hace eso; se devuelve el cursor a donde estaba.
-                if ($clip -and $last) {
-                    $jump = [math]::Sqrt([math]::Pow($pt.X - $last[0], 2) + [math]::Pow($pt.Y - $last[1], 2))
-                    $onEdge = ($pt.X -le $box.Left) -or ($pt.X -ge $box.Right - 1) -or ($pt.Y -le $box.Top) -or ($pt.Y -ge $box.Bottom - 1)
-                    if ($jump -gt 250 -and $onEdge) { [void][PbWin]::SetCursorPos($last[0], $last[1]); continue }
-                }
-                $last = @($pt.X, $pt.Y); continue
-            }
-            # el cursor esta en el monitor del panel: volver al ultimo sitio donde estaba fuera (o al centro del primero)
-            if ($last) { [void][PbWin]::SetCursorPos($last[0], $last[1]) }
-            else { $o = $others[0]; [void][PbWin]::SetCursorPos($o.Left + [int]($o.Width / 2), $o.Top + [int]($o.Height / 2)) }
         }
-    }
-    finally { [void][PbWin]::ClipFree([IntPtr]::Zero) }
-    Write-Host 'La ventana del panel se cerro: aislamiento terminado.'
+        if ($tick % 6 -eq 0 -and $t) {
+            $b = $t.Bounds
+            if (-not (Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match 'abrir-panel-monitor' -and $_.CommandLine -match '-Overlay' })) {
+                Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList ('-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Overlay -Device ' + $Device + ' -Port ' + $Port + ' -Display "' + $t.DeviceName + '"' + $(if ($MultiTouch) { ' -MultiTouch' } else { '' }))
+            }
+            $edge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile) })
+            if ($edge.Count -eq 0) {
+                # el programa tiene que estar escuchando; si no, esperar (y no reintentar mas de una vez cada 10 s)
+                $up = $false
+                try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1', $Port); $c.Close(); $up = $true } catch { }
+                if ($up -and ((Get-Date) - $lastStart).TotalSeconds -gt 10) {
+                    Start-Process -FilePath $browser -ArgumentList (Get-EdgeArgs $b)
+                    $lastStart = Get-Date
+                }
+            } else {
+                $h = [PbWin]::Find([uint32[]]@($edge | ForEach-Object { [uint32]$_.ProcessId }))
+                if ($h -ne [IntPtr]::Zero -and [PbWin]::NeedsPin($h, $b.X, $b.Y, $b.Width, $b.Height)) { [PbWin]::Pin($h, $b.X, $b.Y, $b.Width, $b.Height) }
+            }
+        }
+    } catch { }
+    $tick++
+    Start-Sleep -Milliseconds 500
 }

@@ -45,4 +45,10 @@
     <data xml:space="preserve" name="autostartError">
         <value>Nie można zmienić skrótu uruchamiania: {0}</value>
     </data>
+    <data xml:space="preserve" name="touchMode">
+        <value>Tryb pulpitu</value>
+    </data>
+    <data xml:space="preserve" name="touchModeError">
+        <value>Could not turn desktop mode on: {0}</value>
+    </data>
 </root>

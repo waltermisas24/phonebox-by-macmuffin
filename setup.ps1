@@ -5,11 +5,11 @@
 .DESCRIPTION
   Run it from a normal PowerShell window (not "Run as administrator"):
 
-    irm https://raw.githubusercontent.com/waltermisas24/phonebox-by-macmuffin/mi-version/setup.ps1 | iex
+    irm https://raw.githubusercontent.com/waltermisas24/phonebox-by-macmuffin/master/setup.ps1 | iex
 
   With options:
 
-    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/waltermisas24/phonebox-by-macmuffin/mi-version/setup.ps1))) -NoPhone
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/waltermisas24/phonebox-by-macmuffin/master/setup.ps1))) -NoPhone
 
   What it does, asking first before anything outside the PhoneBox folders:
     1. Checks this PC (Windows 10/11 x64 or Windows 11 ARM64) and finds the latest PhoneBox release.
@@ -371,7 +371,7 @@ function Install-PhoneBox {
         $zip = Join-Path $temp $zipName
         try { Get-Download "$base/SHA256SUMS-$ver.txt" $sums } catch { throw "Release $ver was not found ($base). $($_.Exception.Message)" }
         if ($rid -eq 'win-arm64' -and -not (Select-String -LiteralPath $sums -SimpleMatch $zipName -Quiet)) {
-            throw "PhoneBox $ver has no native Windows ARM64 package. See https://github.com/$Repo/blob/mi-version/docs/SETUP.md#windows-on-arm for available options."
+            throw "PhoneBox $ver has no native Windows ARM64 package. See https://github.com/$Repo/blob/master/docs/SETUP.md#windows-on-arm for available options."
         }
         Write-Info "$zipName (about 65 MB) ..."
         Get-Download "$base/$zipName" $zip
@@ -556,7 +556,7 @@ function Install-PhoneBox {
         Write-Info 'Wi-Fi only: install the app from the release page on the phone, then on the computer open'
         Write-Info 'Settings > General > Wi-Fi & Tailscale > Pair a phone over Wi-Fi and scan the QR code.'
         Write-Info 'When you turn Wi-Fi on, Windows asks to let PhoneBox through the firewall: allow Private networks only.'
-        Write-Info "Until then PhoneBox only listens on this computer. Every connection it makes: https://github.com/$Repo/blob/mi-version/PRIVACY.md"
+        Write-Info "Until then PhoneBox only listens on this computer. Every connection it makes: https://github.com/$Repo/blob/master/PRIVACY.md"
         Write-Info 'Updates: this version does not update itself. Run setup again to install a newer release or to repair it.'
         Write-Info "Uninstall: & ([scriptblock]::Create((irm https://raw.githubusercontent.com/$Repo/main/scripts/uninstall.ps1))) [-Purge] [-Apk]"
     } finally {

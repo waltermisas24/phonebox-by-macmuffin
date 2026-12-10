@@ -45,4 +45,10 @@
     <data xml:space="preserve" name="autostartError">
         <value>تعذّر تغيير اختصار بدء التشغيل: ⁨{0}⁩</value>
     </data>
+    <data xml:space="preserve" name="touchMode">
+        <value>وضع سطح المكتب</value>
+    </data>
+    <data xml:space="preserve" name="touchModeError">
+        <value>Could not turn desktop mode on: {0}</value>
+    </data>
 </root>

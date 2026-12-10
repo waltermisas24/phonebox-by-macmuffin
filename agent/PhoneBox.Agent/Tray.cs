@@ -10,6 +10,7 @@ namespace PhoneBox.Agent;
 public sealed class Tray : IHostedService
 {
     private readonly string SettingsUrl;
+    private readonly int _port;
 
     private readonly IHostApplicationLifetime _life;
     private readonly AdbReverse _adb;
@@ -23,6 +24,7 @@ public sealed class Tray : IHostedService
     public Tray(IHostApplicationLifetime life, AdbReverse adb, AgentEndpoint endpoint, ConfigStore config)
     {
         SettingsUrl = endpoint.SettingsUrl;
+        _port = endpoint.Port;
         _life = life;
         _adb = adb;
         _config = config;
@@ -81,6 +83,9 @@ public sealed class Tray : IHostedService
         var editConfig = menu.Items.Add("", null, (_, _) => Open("notepad.exe", AppPaths.ConfigPath));
         var openLog = menu.Items.Add("", null, (_, _) => Open("notepad.exe", AppPaths.LogPath));
         menu.Items.Add(new ToolStripSeparator());
+        var touch = new ToolStripMenuItem();
+        touch.Click += (_, _) => ToggleTouchMode(UiCulture());
+        menu.Items.Add(touch);
         menu.Items.Add(autostart);
         menu.Items.Add(new ToolStripSeparator());
         var quit = menu.Items.Add("", null, (_, _) => _life.StopApplication());
@@ -99,6 +104,8 @@ public sealed class Tray : IHostedService
                 : Text("disconnected", culture);
             _icon!.Text = Tooltip(culture);
             autostart.Checked = File.Exists(AppPaths.StartupShortcut);
+            touch.Text = Text("touchMode", culture);
+            touch.Checked = Panel.DesktopMode.IsOn;
         };
 
         _icon = new NotifyIcon
@@ -127,6 +134,20 @@ public sealed class Tray : IHostedService
     private static void Open(string app, string path)
     {
         try { Process.Start(new ProcessStartInfo(app, $"\"{path}\"") { UseShellExecute = true }); } catch { }
+    }
+
+    private void ToggleTouchMode(CultureInfo culture)
+    {
+        try
+        {
+            Panel.DesktopMode.Toggle(_port);
+        }
+        catch (Exception ex)
+        {
+            var options = culture.TextInfo.IsRightToLeft ? MessageBoxOptions.RightAlign | MessageBoxOptions.RtlReading : 0;
+            MessageBox.Show(string.Format(culture, Text("touchModeError", culture), ex.Message), "PhoneBox",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1, options);
+        }
     }
 
     /// <summary>Adds/removes a Startup-folder shortcut (only when the user clicks the menu item).</summary>

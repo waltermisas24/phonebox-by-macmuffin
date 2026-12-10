@@ -45,4 +45,10 @@
     <data xml:space="preserve" name="autostartError">
         <value>No se pudo cambiar el acceso directo de inicio: {0}</value>
     </data>
+    <data xml:space="preserve" name="touchMode">
+        <value>Modo escritorio</value>
+    </data>
+    <data xml:space="preserve" name="touchModeError">
+        <value>No se pudo activar el modo escritorio: {0}</value>
+    </data>
 </root>

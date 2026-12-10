@@ -45,4 +45,10 @@
     <data xml:space="preserve" name="autostartError">
         <value>시작 단축키를 변경할 수 없습니다.: {0}</value>
     </data>
+    <data xml:space="preserve" name="touchMode">
+        <value>데스크톱 모드</value>
+    </data>
+    <data xml:space="preserve" name="touchModeError">
+        <value>Could not turn desktop mode on: {0}</value>
+    </data>
 </root>

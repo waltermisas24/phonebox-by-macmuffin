@@ -38,7 +38,7 @@ No quites la depuración USB: es la vía de salida.
 El instalador (`setup.ps1`) descarga **solo** el último *Release* de este repositorio (no el de Ersin). En PowerShell normal (sin administrador):
 
 ```powershell
-irm https://raw.githubusercontent.com/waltermisas24/phonebox-by-macmuffin/mi-version/setup.ps1 | iex
+irm https://raw.githubusercontent.com/waltermisas24/phonebox-by-macmuffin/master/setup.ps1 | iex
 ```
 
 Instala adb si falta, comprueba el SHA-256, instala el programa en `%LOCALAPPDATA%\PhoneBox\app`, deja el arranque con Windows (pregunta) y, con la tablet por USB y la depuración USB activada, instala la app. La configuración empieza en blanco; para partir de unas páginas de ejemplo (sin claves ni datos personales), en Ajustes › Páginas › *Importar* se elige `extras/mi-version-paginas.json` (se descarga desde este repositorio).
@@ -54,44 +54,22 @@ Instala adb si falta, comprueba el SHA-256, instala el programa en `%LOCALAPPDAT
 
 ## El panel en un monitor portátil táctil (sin tablet)
 
-`scripts/abrir-panel-monitor.ps1` abre el panel (`http://127.0.0.1:8765/panel/?device=monitor`) en Edge, a pantalla completa, en el monitor que elijas (`-List` los numera, `-Monitor N` abre, `-Install` lo deja arrancando solo). Las funciones propias de Android (ahorro de la tablet, quiosco, adb) no aplican. Para que otro PC lo instale todo con Claude: `docs/INSTALAR-CON-CLAUDE.md`.
+Desde la 0.9.33 el programa trae su propia ventana del panel (`PhoneBoxAgent.exe --panel --display <monitor>`): ocupa el monitor táctil, recibe el toque ella misma y se lo entrega al panel como toque real (arrastre, inercia y animaciones como en la tablet). No le quita el foco a un juego, no mueve el cursor, no sale en la barra de tareas y el ratón no entra a ese monitor (`--allow-mouse` lo permite). Solo cuenta el primer dedo (`--multitouch` permite el pellizco). Necesita WebView2, que viene con Windows 11 y con Edge.
 
-## Panel en un monitor aparte (sin sacarte del juego)
+Se enciende y apaga con **Modo escritorio**: el interruptor y la lista de monitores en Ajustes › General, o la casilla del clic derecho en el icono de PhoneBox. Por defecto elige el monitor táctil según Windows. Además, `scripts/abrir-panel-monitor.ps1` la maneja: `-List` numera los monitores, `-Monitor N -Shortcut` crea en el escritorio el acceso **Modo tactil PhoneBox** (un clic enciende el modo táctil y otro lo apaga), `-Install` lo deja arrancando solo al iniciar sesión, `-Stop` lo cierra. Si el programa instalado es anterior a la 0.9.33, el script usa Edge con una capa táctil propia (`-NoNative` lo fuerza).
 
-`scripts/abrir-panel-monitor.ps1 -Monitor 1 -Aislar` abre el panel en un monitor secundario (por ejemplo uno táctil) y lo
-aísla: el cursor no puede entrar en él y la ventana no sale en Alt+Tab. El puerto de PhoneBox se detecta solo.
-Ctrl+Alt+Mayús libera el ratón.
+Si Windows trata la pantalla como una tableta gráfica del monitor principal (el dedo mueve el cursor), Ajustes › General › Modo escritorio lo detecta y muestra el botón **Reparar toque**: un clic y un aviso de administrador de Windows. Pasa cuando cambia la identidad del monitor (controlador, cable, otro monitor). Por debajo usa `scripts/asignar-toque.ps1` (`-Monitor <nombre>`, `-Restore` para deshacer).
 
-Un toque en una ventana de Edge le da el foco y minimiza un juego a pantalla completa. Para evitarlo hay un visor propio,
-`tools/panel-host` (WebView2), que nunca toma el foco. Instalar: `tools/panel-host/instalar.ps1` (necesita el SDK de .NET);
-con `-Quitar` se vuelve a Edge. Si el visor está instalado, el script lo usa solo.
+## Visor alternativo con WebView2
+
+`tools/panel-host` es un visor del panel hecho con WebView2 que nunca toma el foco (rama `Quiri`). Desde que el programa trae su
+propia ventana del panel (`--panel`, «Modo escritorio») el script ya no lo usa; queda como herramienta suelta:
+`tools/panel-host/instalar.ps1` lo compila e instala, y `PhoneBoxPanel.exe --url <dirección> --monitor <número>` lo abre.
 
 Con una pantalla de 60 Hz junto a otra de más Hz, un juego «sin bordes» puede quedarse en 60 fps: ponlo en pantalla completa.
 
-## Pendiente de arreglar
+## Ramas
 
-**Después de tocar el panel, el ratón deja de apuntar en el juego.** Con el visor propio (`tools/panel-host`) un toque ya
-no quita el foco ni minimiza el juego (Overwatch en pantalla completa, panel en un monitor de 60 Hz). Pero al volver al
-juego tras un toque, se ve el puntero y los clics funcionan; mover el ratón, en cambio, no mueve al personaje ni la
-cámara. Mover el ratón sí funciona antes de tocar el panel.
-
-Reproducir: `abrir-panel-monitor.ps1 -Monitor 1 -Aislar` con el visor instalado, abrir un juego en primera persona a
-pantalla completa, tocar la pantalla del panel y volver a mover el ratón dentro del juego.
-
-Lo que se sabe y lo que no:
-
-- La ausencia de cambio de foco se probó con un toque inyectado (`InjectTouchInput`). El efecto en el juego solo lo ha
-  visto una persona con un toque real; no está medido.
-- No se ha separado la causa. Sospechas, de más a menos probable:
-  1. Windows pasa a «modo táctil» y muestra el cursor: el juego deja de recibir el movimiento relativo (entrada sin
-     procesar) hasta que se vuelve a capturar el cursor. Probar a hacer clic dentro del juego o Alt+Tab para ver si
-     se recupera.
-  2. El vigilante de `-Aislar` cambia el encierro del cursor (`ClipCursor`) o lo recoloca (`SetCursorPos`) justo cuando
-     un toque mueve el cursor, y el juego no vuelve a capturarlo. Para separarlo: lanzar el script **sin** `-Aislar`
-     (no hay vigilante) y repetir. Si funciona, el fallo está en el bucle de aislamiento (`abrir-panel-monitor.ps1`,
-     bloque `if ($Aislar)`: el salto de cursor y el reencierro cada ~100 ms).
-  3. El propio visor: tocar WebView2 puede cambiar el cursor global o el contexto de entrada.
-- Ideas: guardar y restaurar el encierro que tenía el juego (`GetClipCursor`) tras un toque; ignorar los saltos de
-  cursor causados por toques en lugar de recolocarlos; o suprimir la emulación de ratón del toque con un gancho
-  `WH_MOUSE_LL` que descarte los eventos con `MOUSEEVENTF_FROMTOUCH` (el toque seguiría llegando al visor como
-  puntero táctil).
+- `MacMuffin`: la rama de trabajo; todos los cambios de esta versión se suben aquí.
+- `master`: solo para hacer merge. Es la que usan el instalador y los enlaces de descarga. No se trabaja directamente en ella.
+- Cada persona que colabore trabaja en su propia rama (por ejemplo `Quiri`) y se une a `master` con un merge o un pull request.

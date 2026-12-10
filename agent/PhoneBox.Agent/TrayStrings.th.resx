@@ -45,4 +45,10 @@
     <data xml:space="preserve" name="autostartError">
         <value>ไม่สามารถเปลี่ยนปุ่มพิมพ์ลัดในการเริ่มการทำงานได้: {0}</value>
     </data>
+    <data xml:space="preserve" name="touchMode">
+        <value>โหมดเดสก์ท็อป</value>
+    </data>
+    <data xml:space="preserve" name="touchModeError">
+        <value>Could not turn desktop mode on: {0}</value>
+    </data>
 </root>

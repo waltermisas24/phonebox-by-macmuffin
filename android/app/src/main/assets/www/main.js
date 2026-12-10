@@ -1218,6 +1218,7 @@ export function armButton(btn, armedText, action) {
     }
     clearTimeout(btn._t);
     btn.classList.remove('armed');
+    if (btn.dataset.text) btn.textContent = btn.dataset.text;
     action();
   });
 }
@@ -1234,6 +1235,7 @@ export function openSheet(g, canKill) {
 
 export function closeSheet() {
   sheet = null;
+  for (const id of ['psAll', 'psRestart']) { const b = $(id); clearTimeout(b._t); if (b.classList.contains('armed') && b.dataset.text) b.textContent = b.dataset.text; b.classList.remove('armed'); }
   $('pSheet').hidden = true;
   closeSessionDetails();
 }
@@ -1264,6 +1266,8 @@ export function renderSheet() {
   const all = $('psAll');
   if (!all.classList.contains('armed')) all.textContent = d.instances.length > 1 ? t('panel.endAllN', { n: d.instances.length }) : t('panel.end');
   all.disabled = d.locked || !canKill || !d.instances.length;
+  const rs = $('psRestart');
+  rs.disabled = all.disabled;
 
   const list = $('psList');
   list.replaceChildren();
@@ -1304,6 +1308,16 @@ armButton($('psAll'), t('panel.tapToConfirm'), async () => {
     else toast(body.error || t('panel.couldNotEndThem'), 'err');
   } catch (_) { toast(t('panel.pcUnreachable'), 'err'); }
   setTimeout(loadProcs, 500);
+});
+armButton($('psRestart'), t('panel.tapToConfirm'), async () => {
+  const g = sheet?.group;
+  if (!g) return;
+  try {
+    const r = await fetch(`${API}/procs/restart?name=${encodeURIComponent(g.name)}`, { method: 'POST', cache: 'no-store', headers: PANEL_HEADERS });
+    const body = await r.json().catch(() => ({}));
+    r.ok ? toast(t('panel.restarted', { label: g.title }), 'ok') : toast(body.error || t('panel.couldNotRestart'), 'err');
+  } catch (_) { toast(t('panel.pcUnreachable'), 'err'); }
+  setTimeout(() => { loadSheet(); loadProcs(); }, 2000);
 });
 $('psClose').addEventListener('click', () => { haptic(); closeSheet(); });
 

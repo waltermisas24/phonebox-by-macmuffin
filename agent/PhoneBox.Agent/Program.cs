@@ -4,6 +4,18 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using PhoneBox.Agent;
 
+#if WINDOWS
+// The touch panel in a window of its own (see Panel/PanelApp.cs); no agent is started in this mode.
+if (args.Contains("--panel"))
+{
+    var panel = new Thread(() => PhoneBox.Agent.Panel.PanelApp.Run(args));
+    panel.SetApartmentState(ApartmentState.STA);
+    panel.Start();
+    panel.Join();
+    return;
+}
+#endif
+
 var endpoint = AgentEndpoint.FromArgs(args);
 var Port = endpoint.Port;
 string[] SameOrigins = [$"http://127.0.0.1:{Port}", $"http://localhost:{Port}"];
@@ -362,6 +374,38 @@ app.MapPost("/api/phone/install", async (UpdateService upd) =>
     await upd.InstallAppAsync() is { } error ? Results.BadRequest(new { error }) : Results.Ok(new { ok = true }));
 app.MapPost("/api/update/check", async (UpdateService upd) => { await upd.CheckAsync(); return Results.Json(upd.Status()); });
 app.MapPost("/api/update/apply", (UpdateService upd) => { _ = Task.Run(() => upd.ApplyAsync()); return Results.Accepted(); });
+
+#if WINDOWS
+// Settings › General › Desktop mode: the panel as a window of its own on a chosen monitor.
+app.MapGet("/api/desktop-mode", () => Results.Json(PhoneBox.Agent.Panel.DesktopMode.Describe()));
+app.MapPost("/api/desktop-mode/fix-touch", () =>
+{
+    try { PhoneBox.Agent.Panel.DesktopMode.FixTouch(); return Results.Ok(new { ok = true }); }
+    catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+});
+app.MapPost("/api/desktop-mode", async (DesktopModeRequest body, AgentEndpoint endpoint) =>
+{
+    try
+    {
+        if (body.Monitor is { } m)
+        {
+            var known = System.Windows.Forms.Screen.AllScreens.Any(s => s.DeviceName.Equals(m, StringComparison.OrdinalIgnoreCase));
+            if (m.Length > 0 && !known) return Results.BadRequest(new { error = "unknown monitor" });
+            var changed = !m.Equals(PhoneBox.Agent.Panel.DesktopMode.SelectedMonitor, StringComparison.OrdinalIgnoreCase);
+            PhoneBox.Agent.Panel.DesktopMode.SelectedMonitor = m;
+            if (changed && body.On is null) await PhoneBox.Agent.Panel.DesktopMode.RestartAsync(endpoint.Port);
+        }
+        if (body.On is { } on)
+        {
+            if (on) PhoneBox.Agent.Panel.DesktopMode.Start(endpoint.Port);
+            else PhoneBox.Agent.Panel.DesktopMode.Stop();
+            await Task.Delay(1200);
+        }
+        return Results.Json(PhoneBox.Agent.Panel.DesktopMode.Describe());
+    }
+    catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+});
+#endif
 
 app.MapPost("/api/restart", (IHostApplicationLifetime life) =>
 {
@@ -1230,6 +1274,15 @@ app.MapPost("/api/procs/kill", (string? name, int? pid, ProcessMonitor procs, Co
     return r.Killed > 0 ? Results.Json(r) : Results.Json(r, statusCode: 409);
 });
 
+// ?name=X: ends every instance of the program and starts it once again with the arguments of its main instance.
+app.MapPost("/api/procs/restart", (string name, ProcessMonitor procs, ConfigStore cfg) =>
+{
+    if (!cfg.Get().AllowKill())
+        return Results.Json(new RestartResult(false, "Terminating processes is disabled in the settings"), statusCode: 403);
+    var r = procs.RestartGroup(name);
+    return r.Ok ? Results.Json(r) : Results.Json(r, statusCode: 409);
+});
+
 // ?value=37: a number for a key that takes one (its settings give a range); see ShortcutValues
 app.MapPost("/api/run/{id}", (string id, bool? hold, string? value, ConfigStore cfg, PushStore push, AudioControl audio, ILogger<Program> log) =>
     RunShortcutForPhone(cfg.Get(), id, log, push, audio, hold == true, value));
@@ -1447,3 +1500,7 @@ public partial class Program
             ? KeySender.AccessibilityHint
             : "The shortcut failed. The agent log on the computer has the details.";
 }
+
+#if WINDOWS
+internal sealed record DesktopModeRequest(bool? On, string? Monitor);
+#endif

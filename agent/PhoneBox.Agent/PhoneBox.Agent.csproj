@@ -27,6 +27,8 @@
 
   <ItemGroup Condition="$(TargetFramework.Contains('-windows'))">
     <PackageReference Include="NAudio" Version="3.3.0" />
+    <!-- the touch panel window (panel mode): the panel in its own window, touch handed to it directly -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
   </ItemGroup>
 
   <PropertyGroup Condition="!$(TargetFramework.Contains('-windows'))">
@@ -40,7 +42,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="!$(TargetFramework.Contains('-windows'))">
-    <Compile Remove="Tray.cs;JobObject.cs;AudioControl.cs;MediaMonitor.cs" />
+    <Compile Remove="Tray.cs;JobObject.cs;AudioControl.cs;MediaMonitor.cs;Panel/**" />
     <EmbeddedResource Remove="TrayStrings*.resx" />
   </ItemGroup>
 
@@ -56,6 +58,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="config.default.json" LogicalName="config.default.json" />
+    <EmbeddedResource Include="..\..\scripts\asignar-toque.ps1" LogicalName="asignar-toque.ps1" />
     <EmbeddedResource Include="config.default.linux.json" LogicalName="config.default.linux.json" />
     <EmbeddedResource Include="config.default.macos.json" LogicalName="config.default.macos.json" />
     <EmbeddedResource Include="phonebox.ico" LogicalName="phonebox.ico" />

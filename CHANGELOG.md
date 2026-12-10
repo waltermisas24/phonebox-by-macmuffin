@@ -4,13 +4,14 @@
 
 ## 0.9.33 — 2026-12-10
 
-- Panel on a second monitor (`scripts/abrir-panel-monitor.ps1 -Monitor N -Aislar`): the monitor is isolated from the
-  desktop (the cursor is confined to the other monitors, the window is out of Alt+Tab and the taskbar), and the
-  PhoneBox port is detected automatically, since the agent moves to another port when 8765 is taken.
-- New own panel viewer `tools/panel-host` (WebView2) that never takes the focus, so a touch on the panel no longer
-  minimizes a full-screen game. Install with `tools/panel-host/instalar.ps1`; without it the script opens Edge as before.
-- **Known issue:** after touching the panel and going back to a full-screen game, the mouse pointer shows and clicks
-  work, but moving the mouse no longer aims or turns the camera. See "Pendiente de arreglar" in `MI-VERSION.md`.
+- Touch panel on a touch monitor, as a window of its own (`PhoneBoxAgent.exe --panel --display <monitor>`): the panel fills
+  that monitor, receives the touch itself, never takes the focus from a game, does not move the mouse cursor and keeps the
+  mouse out of that monitor. It is called **Desktop mode**: a switch and a monitor list in Settings › General, and a checkbox in the tray
+  menu. The monitor is found from the touch mapping of Windows unless one is chosen. While it is touched the panel gets a higher GPU
+  and CPU priority (never the game's). `scripts/abrir-panel-monitor.ps1 -Toggle` still turns it on and off.
+- `tools/panel-host` (from the `Quiri` branch): an alternative panel viewer made with WebView2 that never takes the focus.
+  The script no longer uses it now that the agent has its own panel window; it stays as a standalone tool
+  (`tools/panel-host/instalar.ps1`).
 
 ## 0.9.32 — 2026-11-27
 

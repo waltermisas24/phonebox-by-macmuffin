@@ -45,4 +45,10 @@
     <data xml:space="preserve" name="autostartError">
         <value>Die Startverknüpfung konnte nicht geändert werden: {0}</value>
     </data>
+    <data xml:space="preserve" name="touchMode">
+        <value>Desktop-Modus</value>
+    </data>
+    <data xml:space="preserve" name="touchModeError">
+        <value>Could not turn desktop mode on: {0}</value>
+    </data>
 </root>
