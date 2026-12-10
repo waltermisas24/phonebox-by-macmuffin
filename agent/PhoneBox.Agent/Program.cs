@@ -4,6 +4,18 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using PhoneBox.Agent;
 
+#if WINDOWS
+// The touch panel in a window of its own (see Panel/PanelApp.cs); no agent is started in this mode.
+if (args.Contains("--panel"))
+{
+    var panel = new Thread(() => PhoneBox.Agent.Panel.PanelApp.Run(args));
+    panel.SetApartmentState(ApartmentState.STA);
+    panel.Start();
+    panel.Join();
+    return;
+}
+#endif
+
 var endpoint = AgentEndpoint.FromArgs(args);
 var Port = endpoint.Port;
 string[] SameOrigins = [$"http://127.0.0.1:{Port}", $"http://localhost:{Port}"];

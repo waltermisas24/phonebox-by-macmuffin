@@ -54,7 +54,11 @@ Instala adb si falta, comprueba el SHA-256, instala el programa en `%LOCALAPPDAT
 
 ## El panel en un monitor portátil táctil (sin tablet)
 
-`scripts/abrir-panel-monitor.ps1` abre el panel (`http://127.0.0.1:8765/panel/?device=monitor`) en Edge en modo quiosco, a pantalla completa, en el monitor que elijas (`-List` los numera, `-Monitor N` abre, `-Install` lo deja arrancando solo, `-Stop` lo cierra). La ventana no se activa al tocarla (no le quita el foco a un juego), no sale en la barra de tareas y un vigilante escondido la vuelve a abrir si se cierra, y el toque lo recibe una capa transparente propia que lo pasa al panel (así Windows no activa Edge, no minimiza el juego ni mueve el cursor) solo cuenta el primer dedo (`-MultiTouch` permite el pellizco) y el ratón no entra a ese monitor (ahí solo va el toque; `-AllowMouse` lo permite; un juego que limite el ratón a su ventana tiene prioridad). Las funciones propias de Android (ahorro de la tablet, quiosco, adb) no aplican. Para que otro PC lo instale todo con Claude: `docs/INSTALAR-CON-CLAUDE.md`.
+Desde la 0.9.33 el programa trae su propia ventana del panel (`PhoneBoxAgent.exe --panel --display <monitor>`): ocupa el monitor táctil, recibe el toque ella misma y se lo entrega al panel como toque real (arrastre, inercia y animaciones como en la tablet). No le quita el foco a un juego, no mueve el cursor, no sale en la barra de tareas y el ratón no entra a ese monitor (`--allow-mouse` lo permite). Solo cuenta el primer dedo (`--multitouch` permite el pellizco). Necesita WebView2, que viene con Windows 11 y con Edge.
+
+`scripts/abrir-panel-monitor.ps1` la maneja: `-List` numera los monitores, `-Monitor N -Shortcut` crea en el escritorio el acceso **Modo tactil PhoneBox** (un clic enciende el modo táctil y otro lo apaga), `-Install` lo deja arrancando solo al iniciar sesión, `-Stop` lo cierra. Si el programa instalado es anterior a la 0.9.33, el script usa Edge con una capa táctil propia (`-NoNative` lo fuerza).
+
+Si Windows trata la pantalla como una tableta gráfica del monitor principal (el toque cae en otra pantalla), `scripts/asignar-toque.ps1 -Monitor <nombre>` corrige la asignación (pide administrador; `-Restore` la deshace).
 
 ## Ramas
 

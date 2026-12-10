@@ -26,6 +26,8 @@
   Deja que el raton tambien entre al monitor tactil (por defecto no entra: ahi solo va el toque).
 .PARAMETER MultiTouch
   Permite varios dedos a la vez (pellizco). Por defecto solo cuenta el primer dedo: un pulgar apoyado en la pantalla no abre la vista de paginas sin querer.
+.PARAMETER NoNative
+  Usa Edge con la capa tactil de este script aunque el programa instalado tenga su propia ventana del panel.
 .PARAMETER Device
   Nombre del dispositivo en PhoneBox (Ajustes > Telefonos): tiene sus propias paginas. Letras y numeros.
 .PARAMETER DryRun
@@ -42,6 +44,7 @@ param(
     [switch]$Supervise,
     [switch]$AllowMouse,
     [switch]$Overlay,
+    [switch]$NoNative,
     [switch]$MultiTouch,
     [switch]$Toggle,
     [switch]$Shortcut,
@@ -148,7 +151,8 @@ function Get-PanelProcesses {
     # los procesos de Edge de nuestro perfil y los vigilantes de este script (excluyendose a si mismo)
     $edge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile) })
     $watch = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'abrir-panel-monitor' -and $_.CommandLine -match '-Supervise|-Overlay' })
-    [pscustomobject]@{ Edge = $edge; Watchers = $watch }
+    $nat = @(Get-CimInstance Win32_Process -Filter "Name='PhoneBoxAgent.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match '--panel' })
+    [pscustomobject]@{ Edge = $edge; Watchers = $watch; Native = $nat }
 }
 
 $cfgFile = Join-Path $dir 'panel-monitor.json'
@@ -160,7 +164,8 @@ if ($Toggle) {
         if ($c.device) { $Device = [string]$c.device }
         if ($c.port) { $Port = [int]$c.port }
     }
-    if ((Get-PanelProcesses).Watchers.Count -gt 0) { $Stop = $true }
+    $now = Get-PanelProcesses
+    if ($now.Watchers.Count -gt 0 -or $now.Native.Count -gt 0) { $Stop = $true }
 }
 if ($Stop) {
     $p = Get-PanelProcesses
@@ -175,7 +180,8 @@ if ($Stop) {
         }
     }
     foreach ($e in $p.Edge) { Stop-Process -Id $e.ProcessId -Force -ErrorAction SilentlyContinue }
-    Write-Host "Panel cerrado ($($p.Watchers.Count) vigilante(s), $($p.Edge.Count) proceso(s) de Edge)."
+    foreach ($n in $p.Native) { Stop-Process -Id $n.ProcessId -Force -ErrorAction SilentlyContinue }
+    Write-Host "Panel cerrado ($($p.Watchers.Count) vigilante(s), $($p.Edge.Count) proceso(s) de Edge, $($p.Native.Count) ventana(s) propias)."
     return
 }
 if ($Uninstall) {
@@ -191,11 +197,25 @@ function Resolve-Target {
     return $all | Where-Object { -not $_.Primary } | Select-Object -First 1
 }
 
+# La ventana propia del programa (PhoneBoxAgent.exe --panel, version 0.9.33 o mas) recibe el toque ella misma: es lo
+# normal. Si el programa instalado es mas viejo, se usa Edge con la capa tactil de este script.
+function Get-NativePanelExe {
+    $cands = @()
+    $run = Get-CimInstance Win32_Process -Filter "Name='PhoneBoxAgent.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -notmatch '--panel' -and $_.ExecutablePath }
+    foreach ($r in $run) { $cands += $r.ExecutablePath }
+    $cands += (Join-Path $env:LOCALAPPDATA 'PhoneBox\app\PhoneBoxAgent.exe')
+    foreach ($c in $cands) {
+        if (-not (Test-Path $c)) { continue }
+        try { if ([version](Get-Item $c).VersionInfo.FileVersion -ge [version]'0.9.33') { return $c } } catch { }
+    }
+    return $null
+}
+$native = if ($NoNative) { $null } else { Get-NativePanelExe }
 $browser = @(
     "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
     "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $browser) { throw 'No encontre Microsoft Edge (viene con Windows 10/11).' }
+if (-not $browser -and -not $native) { throw 'No encontre Microsoft Edge (viene con Windows 10/11).' }
 $url = "http://127.0.0.1:$Port/panel/?device=$Device"
 
 function Get-EdgeArgs($b) {
@@ -411,7 +431,7 @@ if (-not $Supervise) {
     if (-not $t) { Write-Host 'El monitor elegido no esta conectado; el vigilante esperara a que lo este.' }
     $argLine = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" -Supervise -Device $Device -Port $Port" +
         $(if ($Display) { " -Display `"$Display`"" } elseif ($Monitor -ge 0) { " -Monitor $Monitor" } else { '' }) +
-        $(if ($AllowMouse) { ' -AllowMouse' } else { '' }) + $(if ($MultiTouch) { ' -MultiTouch' } else { '' })
+        $(if ($AllowMouse) { ' -AllowMouse' } else { '' }) + $(if ($MultiTouch) { ' -MultiTouch' } else { '' }) + $(if ($NoNative) { ' -NoNative' } else { '' })
     if ($Install) {
         $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
         $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -437,6 +457,19 @@ New-Item -ItemType Directory -Force $profile | Out-Null
 $lastStart = [datetime]::MinValue
 $tick = 0
 while ($true) {
+    if ($native) {
+        # la ventana propia se ocupa del toque, del foco y del raton; aqui solo se vigila que siga abierta
+        try {
+            $t = Resolve-Target
+            if ($t -and (Get-PanelProcesses).Native.Count -eq 0 -and ((Get-Date) - $lastStart).TotalSeconds -gt 10) {
+                $na = '--panel --display "' + $t.DeviceName + '" --port ' + $Port + ' --device ' + $Device + $(if ($MultiTouch) { ' --multitouch' } else { '' }) + $(if ($AllowMouse) { ' --allow-mouse' } else { '' })
+                Start-Process -FilePath $native -ArgumentList $na
+                $lastStart = Get-Date
+            }
+        } catch { }
+        Start-Sleep -Seconds 2
+        continue
+    }
     try {
         $t = Resolve-Target
         # el raton no entra al monitor tactil: ahi solo va el toque (cada medio segundo; un juego que limite el raton a su ventana manda)

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.9.33 — 2026-12-10
+
+- Touch panel on a touch monitor, as a window of its own (`PhoneBoxAgent.exe --panel --display <monitor>`): the panel fills
+  that monitor, receives the touch itself, never takes the focus from a game, does not move the mouse cursor and keeps the
+  mouse out of that monitor. `scripts/abrir-panel-monitor.ps1 -Toggle` turns this touch mode on and off.
+
 ## 0.9.32 — 2026-11-27
 
 - Pi agent sessions in the AI sessions widget: model, thinking level, last tool, token counters, the current context
