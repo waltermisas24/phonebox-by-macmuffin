@@ -55,3 +55,15 @@ Instala adb si falta, comprueba el SHA-256, instala el programa en `%LOCALAPPDAT
 ## El panel en un monitor portátil táctil (sin tablet)
 
 `scripts/abrir-panel-monitor.ps1` abre el panel (`http://127.0.0.1:8765/panel/?device=monitor`) en Edge, a pantalla completa, en el monitor que elijas (`-List` los numera, `-Monitor N` abre, `-Install` lo deja arrancando solo). Las funciones propias de Android (ahorro de la tablet, quiosco, adb) no aplican. Para que otro PC lo instale todo con Claude: `docs/INSTALAR-CON-CLAUDE.md`.
+
+## Panel en un monitor aparte (sin sacarte del juego)
+
+`scripts/abrir-panel-monitor.ps1 -Monitor 1 -Aislar` abre el panel en un monitor secundario (por ejemplo uno táctil) y lo
+aísla: el cursor no puede entrar en él y la ventana no sale en Alt+Tab. El puerto de PhoneBox se detecta solo.
+Ctrl+Alt+Mayús libera el ratón.
+
+Un toque en una ventana de Edge le da el foco y minimiza un juego a pantalla completa. Para evitarlo hay un visor propio,
+`tools/panel-host` (WebView2), que nunca toma el foco. Instalar: `tools/panel-host/instalar.ps1` (necesita el SDK de .NET);
+con `-Quitar` se vuelve a Edge. Si el visor está instalado, el script lo usa solo.
+
+Con una pantalla de 60 Hz junto a otra de más Hz, un juego «sin bordes» puede quedarse en 60 fps: ponlo en pantalla completa.

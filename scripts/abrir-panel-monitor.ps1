@@ -64,6 +64,7 @@ public static class PbWin {
     [DllImport("user32.dll", EntryPoint = "ClipCursor")] public static extern bool ClipTo(ref PbRect r);
     [DllImport("user32.dll", EntryPoint = "ClipCursor")] public static extern bool ClipFree(IntPtr none);
     [DllImport("user32.dll")] public static extern bool GetClipCursor(out PbRect r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
 }
 '@
 [void][PbWin]::SetProcessDPIAware()   # coordenadas en pixeles reales, tambien con monitores a distinta escala
@@ -110,6 +111,10 @@ if ($Install) {
     Write-Host "Arranque automatico creado: $link"
 }
 
+# el visor propio (tools/panel-host, se instala con instalar.ps1): una ventana que nunca toma el foco, para que un toque
+# en el panel no saque de un juego a pantalla completa. Si no esta, se usa el navegador (Edge viene con Windows 10/11).
+$hostExe = Join-Path $dir 'panel-host\PhoneBoxPanel.exe'
+$useHost = (Test-Path $hostExe) -and -not $Windowed
 # el navegador: Edge viene con Windows 10/11; Chrome si no hay Edge
 $browser = @(
     "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
@@ -117,7 +122,7 @@ $browser = @(
     "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
     "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $browser) { throw 'No encontre Microsoft Edge ni Google Chrome.' }
+if (-not $browser -and -not $useHost) { throw 'No encontre Microsoft Edge ni Google Chrome.' }
 
 # si el monitor no esta conectado (por ejemplo al iniciar sesion), esperar un poco y, si no aparece, no abrir nada
 $deadline = (Get-Date).AddSeconds($(if ($Install -or $DryRun) { 0 } else { 60 }))
@@ -150,7 +155,8 @@ $x = if ($target) { $target.X + 60 } else { 0 }
 $y = if ($target) { $target.Y + 60 } else { 0 }
 $flags = @("--app=$url", "--user-data-dir=`"$profile`"", "--window-position=$x,$y", '--window-size=900,500',
     '--overscroll-history-navigation=0', '--disable-pinch', '--no-first-run', '--no-default-browser-check', '--disable-features=Translate')
-if ($DryRun) { Write-Host "Abriria: `"$browser`" $($flags -join ' ')"; if ($target) { Write-Host "En el monitor ${Monitor}: $($target.Width)x$($target.Height) en ($($target.X),$($target.Y)) $(if (-not $Windowed) { '+ pantalla completa' })" }; return }
+if ($DryRun -and $useHost) { Write-Host "Abriria el visor: `"$hostExe`" --url $url --monitor $Monitor" }
+if ($DryRun) { if (-not $useHost) { Write-Host "Abriria: `"$browser`" $($flags -join ' ')" }; if ($target) { Write-Host "En el monitor ${Monitor}: $($target.Width)x$($target.Height) en ($($target.X),$($target.Y)) $(if (-not $Windowed) { '+ pantalla completa' })" }; return }
 if ($Install -and -not $target) { return }
 
 # esperar al programa (el panel no carga sin el)
@@ -165,40 +171,51 @@ $url = "http://127.0.0.1:$Port/panel/?device=$Device"
 $flags[0] = "--app=$url"
 Write-Host "PhoneBox en el puerto $Port."
 
-New-Item -ItemType Directory -Force $profile | Out-Null
-$p = Start-Process -FilePath $browser -ArgumentList $flags -PassThru
-# la ventana de la aplicacion: la del proceso que usa nuestro perfil
-$hwnd = [IntPtr]::Zero
-for ($n = 0; $n -lt 60 -and $hwnd -eq [IntPtr]::Zero; $n++) {
-    Start-Sleep -Milliseconds 500
-    foreach ($proc in Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($browser)) -ErrorAction SilentlyContinue) {
-        if ($proc.MainWindowHandle -ne [IntPtr]::Zero -and $proc.MainWindowTitle) {
-            $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.Id)" -ErrorAction SilentlyContinue).CommandLine
-            if ($cmd -and $cmd.Contains($profile)) { $hwnd = $proc.MainWindowHandle; break }
+if ($useHost) {
+    $p = Start-Process -FilePath $hostExe -ArgumentList '--url', $url, '--monitor', $Monitor -PassThru
+    $hwnd = [IntPtr]::Zero
+    # es una ventana de herramientas: Windows no la da como ventana principal del proceso, se busca por su titulo
+    # ([NullString]::Value y no $null: PowerShell pasaria $null como texto vacio)
+    for ($n = 0; $n -lt 60 -and $hwnd -eq [IntPtr]::Zero; $n++) { Start-Sleep -Milliseconds 500; $hwnd = [PbWin]::FindWindow([NullString]::Value, 'PhoneBox panel') }
+    if ($hwnd -eq [IntPtr]::Zero) { Write-Host 'La ventana no aparecio a tiempo.'; return }
+} else {
+    New-Item -ItemType Directory -Force $profile | Out-Null
+    $p = Start-Process -FilePath $browser -ArgumentList $flags -PassThru
+    # la ventana de la aplicacion: la del proceso que usa nuestro perfil
+    $hwnd = [IntPtr]::Zero
+    for ($n = 0; $n -lt 60 -and $hwnd -eq [IntPtr]::Zero; $n++) {
+        Start-Sleep -Milliseconds 500
+        foreach ($proc in Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($browser)) -ErrorAction SilentlyContinue) {
+            if ($proc.MainWindowHandle -ne [IntPtr]::Zero -and $proc.MainWindowTitle) {
+                $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.Id)" -ErrorAction SilentlyContinue).CommandLine
+                if ($cmd -and $cmd.Contains($profile)) { $hwnd = $proc.MainWindowHandle; break }
+            }
         }
     }
-}
-if ($hwnd -eq [IntPtr]::Zero) { Write-Host 'La ventana no aparecio a tiempo.'; return }
-# al monitor elegido (pixeles reales), cubriendolo entero
-[void][PbWin]::ShowWindow($hwnd, 9)
-[void][PbWin]::SetWindowPos($hwnd, [IntPtr]::Zero, $target.X, $target.Y, $target.Width, $target.Height, 0x0040)
-if (-not $Windowed) {
-    [void][PbWin]::SetForegroundWindow($hwnd)
-    Start-Sleep -Milliseconds 400
-    [PbWin]::keybd_event(0x7A, 0, 0, [UIntPtr]::Zero)    # F11: pantalla completa
-    [PbWin]::keybd_event(0x7A, 0, 2, [UIntPtr]::Zero)
+    if ($hwnd -eq [IntPtr]::Zero) { Write-Host 'La ventana no aparecio a tiempo.'; return }
+    # al monitor elegido (pixeles reales), cubriendolo entero
+    [void][PbWin]::ShowWindow($hwnd, 9)
+    [void][PbWin]::SetWindowPos($hwnd, [IntPtr]::Zero, $target.X, $target.Y, $target.Width, $target.Height, 0x0040)
+    if (-not $Windowed) {
+        [void][PbWin]::SetForegroundWindow($hwnd)
+        Start-Sleep -Milliseconds 400
+        [PbWin]::keybd_event(0x7A, 0, 0, [UIntPtr]::Zero)    # F11: pantalla completa
+        [PbWin]::keybd_event(0x7A, 0, 2, [UIntPtr]::Zero)
+    }
 }
 Write-Host "Panel abierto en el monitor $Monitor."
 
 if ($Aislar) {
-    Start-Sleep -Milliseconds 800   # que termine la pantalla completa antes de tocar los estilos
-    # fuera de Alt+Tab y de la barra de tareas: ventana de herramientas, sin boton de aplicacion y sin tomar el foco
-    $ex = [PbWin]::GetExStyle($hwnd, -20)
-    $ex = ($ex -bor 0x00000080 -bor 0x08000000) -band (-bnot 0x00040000)
-    [void][PbWin]::ShowWindow($hwnd, 0)
-    [void][PbWin]::SetExStyle($hwnd, -20, $ex)
-    [void][PbWin]::ShowWindow($hwnd, 4)
-    [void][PbWin]::SetWindowPos($hwnd, [IntPtr]::Zero, $target.X, $target.Y, $target.Width, $target.Height, 0x0054)
+    if (-not $useHost) {
+        Start-Sleep -Milliseconds 800   # que termine la pantalla completa antes de tocar los estilos
+        # fuera de Alt+Tab y de la barra de tareas: ventana de herramientas, sin boton de aplicacion y sin tomar el foco
+        $ex = [PbWin]::GetExStyle($hwnd, -20)
+        $ex = ($ex -bor 0x00000080 -bor 0x08000000) -band (-bnot 0x00040000)
+        [void][PbWin]::ShowWindow($hwnd, 0)
+        [void][PbWin]::SetExStyle($hwnd, -20, $ex)
+        [void][PbWin]::ShowWindow($hwnd, 4)
+        [void][PbWin]::SetWindowPos($hwnd, [IntPtr]::Zero, $target.X, $target.Y, $target.Width, $target.Height, 0x0054)
+    }
 
     # zonas por las que SI puede andar el raton: el resto de monitores
     $others = @([Windows.Forms.Screen]::AllScreens | Where-Object { $_.Bounds -ne $target } | ForEach-Object { $_.Bounds })
