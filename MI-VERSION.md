@@ -54,7 +54,7 @@ Instala adb si falta, comprueba el SHA-256, instala el programa en `%LOCALAPPDAT
 
 ## El panel en un monitor portátil táctil (sin tablet)
 
-`scripts/abrir-panel-monitor.ps1` abre el panel (`http://127.0.0.1:8765/panel/?device=monitor`) en Edge en modo quiosco, a pantalla completa, en el monitor que elijas (`-List` los numera, `-Monitor N` abre, `-Install` lo deja arrancando solo, `-Stop` lo cierra). La ventana no se activa al tocarla (no le quita el foco a un juego), no sale en la barra de tareas y un vigilante escondido la vuelve a abrir si se cierra, y el ratón no entra a ese monitor (ahí solo va el toque; `-AllowMouse` lo permite; un juego que limite el ratón a su ventana tiene prioridad). Las funciones propias de Android (ahorro de la tablet, quiosco, adb) no aplican. Para que otro PC lo instale todo con Claude: `docs/INSTALAR-CON-CLAUDE.md`.
+`scripts/abrir-panel-monitor.ps1` abre el panel (`http://127.0.0.1:8765/panel/?device=monitor`) en Edge en modo quiosco, a pantalla completa, en el monitor que elijas (`-List` los numera, `-Monitor N` abre, `-Install` lo deja arrancando solo, `-Stop` lo cierra). La ventana no se activa al tocarla (no le quita el foco a un juego), no sale en la barra de tareas y un vigilante escondido la vuelve a abrir si se cierra, y el toque lo recibe una capa transparente propia que lo pasa al panel (así Windows no activa Edge, no minimiza el juego ni mueve el cursor) y el ratón no entra a ese monitor (ahí solo va el toque; `-AllowMouse` lo permite; un juego que limite el ratón a su ventana tiene prioridad). Las funciones propias de Android (ahorro de la tablet, quiosco, adb) no aplican. Para que otro PC lo instale todo con Claude: `docs/INSTALAR-CON-CLAUDE.md`.
 
 ## Ramas
 

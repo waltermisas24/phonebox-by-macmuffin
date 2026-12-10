@@ -37,6 +37,7 @@ param(
     [switch]$DryRun,
     [switch]$Supervise,
     [switch]$AllowMouse,
+    [switch]$Overlay,
     [string]$Device = 'monitor',
     [int]$Port = 8765
 )
@@ -132,7 +133,7 @@ if ($List) {
 function Get-PanelProcesses {
     # los procesos de Edge de nuestro perfil y los vigilantes de este script (excluyendose a si mismo)
     $edge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile) })
-    $watch = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'abrir-panel-monitor' -and $_.CommandLine -match '-Supervise' })
+    $watch = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'abrir-panel-monitor' -and $_.CommandLine -match '-Supervise|-Overlay' })
     [pscustomobject]@{ Edge = $edge; Watchers = $watch }
 }
 
@@ -166,7 +167,155 @@ $url = "http://127.0.0.1:$Port/panel/?device=$Device"
 function Get-EdgeArgs($b) {
     @('--kiosk', $url, '--edge-kiosk-type=fullscreen', "--user-data-dir=`"$profile`"", "--window-position=$($b.X),$($b.Y)",
       '--no-first-run', '--no-default-browser-check', '--disable-pinch', '--overscroll-history-navigation=0',
-      '--disable-features=Translate', '--noerrdialogs', '--disable-session-crashed-bubble')
+      '--disable-features=Translate', '--noerrdialogs', '--disable-session-crashed-bubble', '--remote-debugging-port=0')
+}
+
+# ---- Capa tactil (escondida) ----
+# Windows activa la ventana que se toca y convierte el toque en movimiento de raton: un juego se minimiza y el cursor
+# salta. Esta capa transparente recibe el toque ella sola (no se activa y, al tratar el toque como toque, Windows no lo
+# convierte en raton) y se lo pasa al panel por el protocolo de depuracion de Edge (solo en 127.0.0.1).
+if ($Overlay) {
+    $om = New-Object Threading.Mutex($false, "Local\PhoneBoxPanelTouch-$Device")
+    if (-not $om.WaitOne(0)) { return }
+    Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.WebSockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+
+public class TouchOverlay : Form {
+    [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct PINFO {
+        public int type; public uint id, frame, flags; public IntPtr dev, hwnd;
+        public PT px, him, pxRaw, himRaw; public uint time, hist; public int input; public uint keys; public ulong perf; public int btn;
+    }
+    [DllImport("user32.dll")] static extern bool GetPointerType(uint id, out int t);
+    [DllImport("user32.dll")] static extern bool GetPointerInfo(uint id, out PINFO p);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
+
+    string profile; ClientWebSocket ws; double dpr = 1; int cmd = 10;
+    SortedDictionary<uint, PT> pts = new SortedDictionary<uint, PT>();
+
+    public TouchOverlay(string profileDir) {
+        profile = profileDir;
+        FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true;
+        StartPosition = FormStartPosition.Manual; BackColor = Color.Black; Opacity = 0.01;
+    }
+    protected override CreateParams CreateParams { get { CreateParams cp = base.CreateParams; cp.ExStyle |= 0x08000000 | 0x80; return cp; } }
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    public void Place(int x, int y, int w, int h) {
+        SetWindowPos(Handle, new IntPtr(-1), x, y, w, h, 0x10 | 0x40); // topmost, sin activar
+    }
+    public bool Connected { get { return ws != null && ws.State == WebSocketState.Open; } }
+
+    public void Tick() {
+        if (Connected) return;
+        try { Connect(); } catch { Drop(); }
+    }
+    void Drop() { try { if (ws != null) ws.Abort(); } catch { } ws = null; pts.Clear(); }
+
+    void Connect() {
+        string f = Path.Combine(profile, "DevToolsActivePort");
+        if (!File.Exists(f)) return;
+        string port = File.ReadAllLines(f)[0].Trim();
+        HttpWebRequest rq = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/json/list");
+        rq.Timeout = 1500;
+        string json;
+        using (WebResponse rs = rq.GetResponse()) using (StreamReader sr = new StreamReader(rs.GetResponseStream())) json = sr.ReadToEnd();
+        Match m = Regex.Match(json, "\"url\":\\s*\"[^\"]*/panel/[^\"]*\"[^{}]*?\"webSocketDebuggerUrl\":\\s*\"([^\"]+)\"");
+        if (!m.Success) return;
+        ClientWebSocket c = new ClientWebSocket();
+        CancellationTokenSource cts = new CancellationTokenSource(2500);
+        c.ConnectAsync(new Uri(m.Groups[1].Value), cts.Token).Wait();
+        ws = c;
+        Thread t = new Thread(delegate() { Rx(c); }); t.IsBackground = true; t.Start();
+        Send("{\"id\":1,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"window.devicePixelRatio\"}}");
+    }
+    void Rx(ClientWebSocket c) {
+        byte[] buf = new byte[65536]; StringBuilder sb = new StringBuilder();
+        try {
+            while (c.State == WebSocketState.Open) {
+                WebSocketReceiveResult r = c.ReceiveAsync(new ArraySegment<byte>(buf), CancellationToken.None).Result;
+                if (r.MessageType == WebSocketMessageType.Close) break;
+                sb.Append(Encoding.UTF8.GetString(buf, 0, r.Count));
+                if (r.EndOfMessage) {
+                    string t = sb.ToString(); sb.Length = 0;
+                    if (t.StartsWith("{\"id\":1,")) { Match mm = Regex.Match(t, "\"value\":([0-9.]+)"); if (mm.Success) dpr = double.Parse(mm.Groups[1].Value, CultureInfo.InvariantCulture); }
+                }
+            }
+        } catch { }
+    }
+    void Send(string s) {
+        ClientWebSocket c = ws; if (c == null || c.State != WebSocketState.Open) return;
+        try { c.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(s)), WebSocketMessageType.Text, true, new CancellationTokenSource(800).Token).Wait(); }
+        catch { Drop(); }
+    }
+    void Dispatch(string type, uint skip) {
+        StringBuilder sb = new StringBuilder(); bool first = true;
+        foreach (KeyValuePair<uint, PT> kv in pts) {
+            if (kv.Key == skip) continue;
+            if (!first) sb.Append(','); first = false;
+            sb.Append("{\"x\":").Append(((kv.Value.X - Left) / dpr).ToString("0.##", CultureInfo.InvariantCulture))
+              .Append(",\"y\":").Append(((kv.Value.Y - Top) / dpr).ToString("0.##", CultureInfo.InvariantCulture))
+              .Append(",\"id\":").Append(kv.Key).Append('}');
+        }
+        Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchTouchEvent\",\"params\":{\"type\":\"" + type + "\",\"touchPoints\":[" + sb + "]}}");
+    }
+    void End(uint id) {
+        if (!pts.ContainsKey(id)) return;
+        if (pts.Count > 1) { Dispatch("touchMove", id); pts.Remove(id); }
+        else { pts.Remove(id); Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchTouchEvent\",\"params\":{\"type\":\"touchEnd\",\"touchPoints\":[]}}"); }
+    }
+
+    protected override void WndProc(ref Message m) {
+        int msg = m.Msg;
+        if (msg == 0x21) { m.Result = new IntPtr(3); return; } // WM_MOUSEACTIVATE: nunca activar
+        if (msg == 0x245 || msg == 0x246 || msg == 0x247 || msg == 0x24C) {
+            uint id = (uint)((long)m.WParam & 0xFFFF);
+            int type;
+            if (GetPointerType(id, out type) && type == 2) { // PT_TOUCH
+                if (msg == 0x24C || msg == 0x247) End(id);
+                else {
+                    PINFO pi;
+                    if (GetPointerInfo(id, out pi)) {
+                        bool known = pts.ContainsKey(id);
+                        if (msg == 0x246 || known) {
+                            pts[id] = pi.px;
+                            Dispatch(msg == 0x246 ? "touchStart" : "touchMove", uint.MaxValue);
+                        }
+                    }
+                }
+                m.Result = IntPtr.Zero; return; // sin DefWindowProc: Windows no lo convierte en raton
+            }
+        }
+        base.WndProc(ref m);
+    }
+}
+'@
+    [void][PbWin]::SetProcessDPIAware()
+    $form = New-Object TouchOverlay($profile)
+    $form.Show()
+    $n = 0
+    while ($true) {
+        [Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 4
+        $n++
+        if ($n % 125 -eq 0) {    # cada ~0,5 s
+            try {
+                $t = Resolve-Target
+                if ($t) { $b = $t.Bounds; $form.Place($b.X, $b.Y, $b.Width, $b.Height); $form.Tick() }
+            } catch { }
+        }
+    }
 }
 
 if ($DryRun) {
@@ -235,6 +384,9 @@ while ($true) {
         }
         if ($tick % 6 -eq 0 -and $t) {
             $b = $t.Bounds
+            if (-not (Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match 'abrir-panel-monitor' -and $_.CommandLine -match '-Overlay' })) {
+                Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList ('-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Overlay -Device ' + $Device + ' -Port ' + $Port + ' -Display "' + $t.DeviceName + '"')
+            }
             $edge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile) })
             if ($edge.Count -eq 0) {
                 # el programa tiene que estar escuchando; si no, esperar (y no reintentar mas de una vez cada 10 s)
