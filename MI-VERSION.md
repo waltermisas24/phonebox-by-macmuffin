@@ -67,3 +67,31 @@ Un toque en una ventana de Edge le da el foco y minimiza un juego a pantalla com
 con `-Quitar` se vuelve a Edge. Si el visor está instalado, el script lo usa solo.
 
 Con una pantalla de 60 Hz junto a otra de más Hz, un juego «sin bordes» puede quedarse en 60 fps: ponlo en pantalla completa.
+
+## Pendiente de arreglar
+
+**Después de tocar el panel, el ratón deja de apuntar en el juego.** Con el visor propio (`tools/panel-host`) un toque ya
+no quita el foco ni minimiza el juego (Overwatch en pantalla completa, panel en un monitor de 60 Hz). Pero al volver al
+juego tras un toque, se ve el puntero y los clics funcionan; mover el ratón, en cambio, no mueve al personaje ni la
+cámara. Mover el ratón sí funciona antes de tocar el panel.
+
+Reproducir: `abrir-panel-monitor.ps1 -Monitor 1 -Aislar` con el visor instalado, abrir un juego en primera persona a
+pantalla completa, tocar la pantalla del panel y volver a mover el ratón dentro del juego.
+
+Lo que se sabe y lo que no:
+
+- La ausencia de cambio de foco se probó con un toque inyectado (`InjectTouchInput`). El efecto en el juego solo lo ha
+  visto una persona con un toque real; no está medido.
+- No se ha separado la causa. Sospechas, de más a menos probable:
+  1. Windows pasa a «modo táctil» y muestra el cursor: el juego deja de recibir el movimiento relativo (entrada sin
+     procesar) hasta que se vuelve a capturar el cursor. Probar a hacer clic dentro del juego o Alt+Tab para ver si
+     se recupera.
+  2. El vigilante de `-Aislar` cambia el encierro del cursor (`ClipCursor`) o lo recoloca (`SetCursorPos`) justo cuando
+     un toque mueve el cursor, y el juego no vuelve a capturarlo. Para separarlo: lanzar el script **sin** `-Aislar`
+     (no hay vigilante) y repetir. Si funciona, el fallo está en el bucle de aislamiento (`abrir-panel-monitor.ps1`,
+     bloque `if ($Aislar)`: el salto de cursor y el reencierro cada ~100 ms).
+  3. El propio visor: tocar WebView2 puede cambiar el cursor global o el contexto de entrada.
+- Ideas: guardar y restaurar el encierro que tenía el juego (`GetClipCursor`) tras un toque; ignorar los saltos de
+  cursor causados por toques en lugar de recolocarlos; o suprimir la emulación de ratón del toque con un gancho
+  `WH_MOUSE_LL` que descarte los eventos con `MOUSEEVENTF_FROMTOUCH` (el toque seguiría llegando al visor como
+  puntero táctil).

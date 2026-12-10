@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.9.33 — 2026-12-10
+
+- Panel on a second monitor (`scripts/abrir-panel-monitor.ps1 -Monitor N -Aislar`): the monitor is isolated from the
+  desktop (the cursor is confined to the other monitors, the window is out of Alt+Tab and the taskbar), and the
+  PhoneBox port is detected automatically, since the agent moves to another port when 8765 is taken.
+- New own panel viewer `tools/panel-host` (WebView2) that never takes the focus, so a touch on the panel no longer
+  minimizes a full-screen game. Install with `tools/panel-host/instalar.ps1`; without it the script opens Edge as before.
+- **Known issue:** after touching the panel and going back to a full-screen game, the mouse pointer shows and clicks
+  work, but moving the mouse no longer aims or turns the camera. See "Pendiente de arreglar" in `MI-VERSION.md`.
+
 ## 0.9.32 — 2026-11-27
 
 - Pi agent sessions in the AI sessions widget: model, thinking level, last tool, token counters, the current context
