@@ -378,6 +378,11 @@ app.MapPost("/api/update/apply", (UpdateService upd) => { _ = Task.Run(() => upd
 #if WINDOWS
 // Settings › General › Desktop mode: the panel as a window of its own on a chosen monitor.
 app.MapGet("/api/desktop-mode", () => Results.Json(PhoneBox.Agent.Panel.DesktopMode.Describe()));
+app.MapPost("/api/desktop-mode/fix-touch", () =>
+{
+    try { PhoneBox.Agent.Panel.DesktopMode.FixTouch(); return Results.Ok(new { ok = true }); }
+    catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+});
 app.MapPost("/api/desktop-mode", async (DesktopModeRequest body, AgentEndpoint endpoint) =>
 {
     try
@@ -1267,6 +1272,15 @@ app.MapPost("/api/procs/kill", (string? name, int? pid, ProcessMonitor procs, Co
         return Results.Json(new KillResult(0, 0, "Terminating processes is disabled in the settings"), statusCode: 403);
     var r = pid is { } id ? procs.KillPid(id) : procs.Kill(name ?? "");
     return r.Killed > 0 ? Results.Json(r) : Results.Json(r, statusCode: 409);
+});
+
+// ?name=X: ends every instance of the program and starts it once again with the arguments of its main instance.
+app.MapPost("/api/procs/restart", (string name, ProcessMonitor procs, ConfigStore cfg) =>
+{
+    if (!cfg.Get().AllowKill())
+        return Results.Json(new RestartResult(false, "Terminating processes is disabled in the settings"), statusCode: 403);
+    var r = procs.RestartGroup(name);
+    return r.Ok ? Results.Json(r) : Results.Json(r, statusCode: 409);
 });
 
 // ?value=37: a number for a key that takes one (its settings give a range); see ShortcutValues

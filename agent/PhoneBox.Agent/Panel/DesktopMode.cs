@@ -35,11 +35,16 @@ internal static class DesktopMode
     public static object Describe()
     {
         var touch = PanelApp.FindTouchScreen()?.DeviceName;
+        var mapped = PanelApp.MappedTouchScreen()?.DeviceName;
+        var target = Resolve()?.DeviceName;
         return new
         {
             on = IsOn,
             monitor = SelectedMonitor,
             auto = touch,
+            target,
+            // Windows sends the touch to another monitor (typically the main one: the finger then moves the cursor)
+            touchMismatch = mapped is not null && target is not null && !mapped.Equals(target, StringComparison.OrdinalIgnoreCase),
             monitors = Screen.AllScreens.Select(s => new { id = s.DeviceName, width = s.Bounds.Width, height = s.Bounds.Height, primary = s.Primary, touch = s.DeviceName == touch }).ToArray(),
         };
     }
@@ -62,6 +67,36 @@ internal static class DesktopMode
         if (IsOn) return;
         var screen = Resolve() ?? throw new InvalidOperationException("no second monitor");
         Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--panel --display \"{screen.DeviceName}\" --port {port} --device monitor") { UseShellExecute = false, CreateNoWindow = true });
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DISPLAY_DEVICE
+    {
+        public int cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+        public int StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool EnumDisplayDevices(string? device, uint index, ref DISPLAY_DEVICE dd, uint flags);
+
+    /// <summary>
+    /// Points the touch digitizer at the monitor of desktop mode: Windows keeps that assignment under HKLM, so the change runs in
+    /// a PowerShell window started with administrator rights (Windows asks once). The script is the one in scripts/asignar-toque.ps1.
+    /// </summary>
+    public static void FixTouch()
+    {
+        var screen = Resolve() ?? throw new InvalidOperationException("no monitor");
+        var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+        if (!EnumDisplayDevices(screen.DeviceName, 0, ref dd, 1) || string.IsNullOrEmpty(dd.DeviceID)) throw new InvalidOperationException("monitor not identified");
+        using var res = AppPaths.Resource("asignar-toque.ps1") ?? throw new FileNotFoundException("asignar-toque.ps1");
+        Directory.CreateDirectory(AppPaths.ConfigDir);
+        var script = Path.Combine(AppPaths.ConfigDir, "asignar-toque.ps1");
+        using (var f = System.IO.File.Create(script)) res.CopyTo(f);
+        var ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        Process.Start(new ProcessStartInfo(ps, $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" -TargetPath \"{dd.DeviceID}\" -Auto")
+        { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
     }
 
     public static void Toggle(int port) { if (IsOn) Stop(); else Start(port); }

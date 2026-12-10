@@ -218,6 +218,14 @@ public sealed class MonitorAuditTests : IDisposable
         Assert.Equal("", Cwd(Utf8(longMeta)));
     }
 
+    [Theory]
+    [InlineData("\"C:\\Program Files\\My App\\tool.exe\" --port 9000 --name \"a b\"", "--port 9000 --name \"a b\"")]
+    [InlineData("tool.exe --daemon", "--daemon")]
+    [InlineData("tool.exe", "")]
+    [InlineData("\"C:\\x y\\t.exe\"", "")]
+    public void RestartKeepsTheArgumentsExactlyAsTheyWere(string commandLine, string expected) =>
+        Assert.Equal(expected, ProcessMonitor.RawArgs(commandLine));
+
     [Fact]
     public void ColdProcessIconDoesNotCacheNullAndShortenArgsHandlesTabSeparators()
     {

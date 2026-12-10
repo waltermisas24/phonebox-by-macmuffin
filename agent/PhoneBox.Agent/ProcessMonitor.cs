@@ -19,6 +19,8 @@ public sealed record ProcDetail(string Name, string Title, bool Locked, IReadOnl
 
 public sealed record KillResult(int Killed, int Failed, string? Error);
 
+public sealed record RestartResult(bool Ok, string? Error);
+
 /// <summary>
 /// Groups processes by name and measures their CPU (%) and memory use. Sampling only runs
 /// while the phone is actually asking for the list, to avoid needless load.
@@ -336,6 +338,66 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
         }
     }
 
+    /// <summary>The arguments of a command line without the executable (quoted or not), untouched.</summary>
+    internal static string RawArgs(string cmd)
+    {
+        cmd = cmd.Trim();
+        var rest = cmd.StartsWith('"') ? cmd[(cmd.IndexOf('"', 1) is var q && q > 0 ? q + 1 : cmd.Length)..]
+                                      : cmd[(cmd.IndexOfAny([' ', '\t']) is var s && s > 0 ? s : cmd.Length)..];
+        return rest.Trim();
+    }
+
+    /// <summary>
+    /// Restarts a whole program: ends every instance with this name and starts it once again, from the main instance
+    /// (the one whose parent is not part of the group, and not a helper such as "--type=renderer"), with its same
+    /// arguments. Everything needed is read before anything is ended, so a program that cannot be started again is left running.
+    /// </summary>
+    public RestartResult RestartGroup(string name)
+    {
+#if !WINDOWS
+        return new(false, "restarting a program is only available on Windows");
+#else
+        if (string.IsNullOrWhiteSpace(name)) return new(false, "no name given");
+        if (Protected.Contains(name)) return new(false, $"{name} is protected and cannot be restarted");
+        var pids = new List<int>();
+        foreach (var p in ProcessesNamed(name))
+            using (p) { if (p.Id != 0 && p.Id != _selfPid && Mine(p)) pids.Add(p.Id); }
+        if (pids.Count == 0) return new(false, "process not found");
+        var set = pids.ToHashSet();
+        int? main = null;
+        string? mainCmd = null;
+        foreach (var pid in pids.OrderBy(i => i))
+        {
+            var cmd = ReadCommandLine(pid);
+            if (cmd is null) continue;
+            var isHelper = cmd.Contains(" --type=", StringComparison.Ordinal);
+            var rooted = ParentPid(pid) is not { } par || !set.Contains(par);
+            if (rooted && !isHelper) { main = pid; mainCmd = cmd; break; }
+            if (main is null && !isHelper) { main = pid; mainCmd = cmd; }
+        }
+        if (main is null || mainCmd is null) return new(false, "its start command cannot be read (it may be running as administrator)");
+        var path = ImagePath(main.Value);
+        if (path is null || !File.Exists(path)) return new(false, "its program file cannot be found");
+        if (path.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase))
+            return new(false, "this kind of program (a Store app) cannot be restarted from here");
+
+        var killed = Kill(name);
+        if (killed.Killed == 0) return new(false, killed.Error ?? "could not end it");
+        for (var i = 0; i < 40; i++) // up to 4 s for all to be gone, so a single-instance program does not hand over to the old one
+        {
+            if (!ProcessesNamed(name).Any(q => { using (q) return pids.Contains(q.Id); })) break;
+            Thread.Sleep(100);
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { Arguments = RawArgs(mainCmd), UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(path) ?? "" })?.Dispose();
+            log.LogInformation("restarted {Name} ({Count} instances ended)", name, killed.Killed);
+            return new(true, null);
+        }
+        catch (Exception ex) { return new(false, "ended, but it did not start again: " + ex.Message); }
+#endif
+    }
+
     /// <summary>
     /// Every process below <paramref name="root"/>. A child counts only if it started after its parent, so a parent
     /// PID that Windows or Unix has since given to an unrelated process does not pull that process in.
@@ -476,8 +538,11 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
         finally { CloseHandle(h); }
     }
 
-    /// <summary>Reads a process's command line (ProcessCommandLineInformation) and returns the arguments only.</summary>
-    private static string? ReadArgs(int pid)
+    /// <summary>Reads a process's command line (ProcessCommandLineInformation) and returns the arguments only, shortened.</summary>
+    private static string? ReadArgs(int pid) => ShortenArgs(ReadCommandLine(pid));
+
+    /// <summary>The whole command line of a process, or null (another user's or an elevated process cannot be read).</summary>
+    private static string? ReadCommandLine(int pid)
     {
         var h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
         if (h == 0) return null;
@@ -491,7 +556,7 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
                 if (NtQueryInformationProcess(h, 60, buf, len, out _) != 0) return null;
                 var chars = (ushort)Marshal.ReadInt16(buf) / 2; // UNICODE_STRING.Length is an unsigned USHORT in bytes
                 var cmd = Marshal.PtrToStringUni(Marshal.ReadIntPtr(buf, IntPtr.Size), chars);
-                return ShortenArgs(cmd);
+                return cmd;
             }
             finally { Marshal.FreeHGlobal(buf); }
         }

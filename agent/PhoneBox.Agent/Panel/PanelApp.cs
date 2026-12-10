@@ -19,29 +19,33 @@ internal static class PanelApp
     [DllImport("user32.dll", SetLastError = true)] static extern bool GetPointerDevices(ref uint count, [Out] POINTER_DEVICE_INFO[]? devices);
     [DllImport("user32.dll")] static extern bool GetPointerDeviceRects(IntPtr device, out DRECT deviceRect, out DRECT displayRect);
 
-    /// <summary>The monitor the touch digitizer is mapped to by Windows (the touch monitor), or the first monitor that is not the main one.</summary>
-    public static Screen? FindTouchScreen()
+    /// <summary>The monitor Windows maps the touch digitizer to, main one included (null: no touch device, or its monitor is not found).</summary>
+    public static Screen? MappedTouchScreen()
     {
-        var all = Screen.AllScreens;
         try
         {
             uint n = 0;
-            if (GetPointerDevices(ref n, null) && n > 0)
+            if (!GetPointerDevices(ref n, null) || n == 0) return null;
+            var list = new POINTER_DEVICE_INFO[n];
+            if (!GetPointerDevices(ref n, list)) return null;
+            foreach (var d in list.Take((int)n))
             {
-                var list = new POINTER_DEVICE_INFO[n];
-                if (GetPointerDevices(ref n, list))
-                    foreach (var d in list.Take((int)n))
-                    {
-                        if (d.pointerDeviceType != 3 && d.pointerDeviceType != 2) continue; // integrated or external touch
-                        if (!GetPointerDeviceRects(d.device, out _, out var disp)) continue;
-                        var cx = (disp.L + disp.R) / 2; var cy = (disp.T + disp.B) / 2;
-                        var hit = all.FirstOrDefault(s => s.Bounds.Contains(cx, cy));
-                        if (hit is { Primary: false }) return hit;
-                    }
+                if (d.pointerDeviceType != 3 && d.pointerDeviceType != 2) continue; // integrated or external touch
+                if (!GetPointerDeviceRects(d.device, out _, out var disp)) continue;
+                var cx = (disp.L + disp.R) / 2; var cy = (disp.T + disp.B) / 2;
+                var hit = Screen.AllScreens.FirstOrDefault(s => s.Bounds.Contains(cx, cy));
+                if (hit is not null) return hit;
             }
         }
         catch { }
-        return all.FirstOrDefault(s => !s.Primary);
+        return null;
+    }
+
+    /// <summary>The monitor the touch digitizer is mapped to by Windows (the touch monitor), or the first monitor that is not the main one.</summary>
+    public static Screen? FindTouchScreen()
+    {
+        if (MappedTouchScreen() is { Primary: false } mapped) return mapped;
+        return Screen.AllScreens.FirstOrDefault(s => !s.Primary);
     }
 
     public static void Run(string[] args)
@@ -55,6 +59,7 @@ internal static class PanelApp
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         var boost = Arg("--gpu-priority") is { } gp && gp is "normal" or "high" ? gp : "touch";
+        try { var forced = File.ReadAllText(Path.Combine(Path.GetTempPath(), "phonebox-gpu-priority.txt")).Trim(); if (forced is "normal" or "high" or "touch") boost = forced; } catch { } // diagnosis only
         using var form = new PanelForm(Arg("--display"), port, device, args.Contains("--multitouch"), args.Contains("--allow-mouse"), boost);
         Application.Run(form);
     }
@@ -154,9 +159,39 @@ internal sealed class PanelForm : Form
         return PanelApp.FindTouchScreen();
     }
 
+    // The shell's own gestures (a swipe from the bottom edge shows the taskbar) are switched off for this window, the way a
+    // full-screen app asks for it: the window property System.EdgeGesture.DisableTouchWhenFullscreen.
+    [StructLayout(LayoutKind.Sequential)] struct PROPERTYKEY { public Guid fmtid; public uint pid; }
+    [StructLayout(LayoutKind.Explicit, Size = 24)] struct PROPVARIANT { [FieldOffset(0)] public ushort vt; [FieldOffset(8)] public short boolVal; }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore
+    {
+        int GetCount(out uint count);
+        int GetAt(uint i, out PROPERTYKEY key);
+        int GetValue(ref PROPERTYKEY key, out PROPVARIANT value);
+        int SetValue(ref PROPERTYKEY key, ref PROPVARIANT value);
+        int Commit();
+    }
+    [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+
+    void DisableEdgeSwipe()
+    {
+        try
+        {
+            var iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+            if (SHGetPropertyStoreForWindow(Handle, ref iid, out var store) != 0) return;
+            var key = new PROPERTYKEY { fmtid = new Guid("32CE38B2-2C9A-41B1-9BC5-B3784394AA44"), pid = 2 };
+            var val = new PROPVARIANT { vt = 11 /* VT_BOOL */, boolVal = -1 };
+            store.SetValue(ref key, ref val);
+            store.Commit();
+        }
+        catch { }
+    }
+
     protected override async void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        DisableEdgeSwipe();
         try { await InitAsync(); }
         catch (Exception ex) { try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "phonebox-panel.log"), DateTime.Now + " " + ex + Environment.NewLine); } catch { } }
     }
@@ -189,6 +224,12 @@ internal sealed class PanelForm : Form
         s.AreBrowserAcceleratorKeysEnabled = false;
         web.NavigationCompleted += (_, a) => { if (!a.IsSuccess) _retryAt = DateTime.UtcNow.AddSeconds(3); };
         web.ProcessFailed += (_, _) => _retryAt = DateTime.UtcNow.AddSeconds(2);
+        // Diagnosis only (a marker file in the temp folder): frame times of the panel, one line per second.
+        if (File.Exists(Path.Combine(Path.GetTempPath(), "phonebox-perf.on")))
+        {
+            await web.AddScriptToExecuteOnDocumentCreatedAsync(@"(function(){var last=0,d=[],t0=performance.now();function f(n){if(last)d.push(n-last);last=n;if(n-t0>=1000){d.sort(function(a,b){return a-b});var c=d.length,p=function(q){return c?d[Math.min(c-1,Math.floor(c*q))]:0};window.chrome.webview.postMessage(JSON.stringify({fps:c,p50:p(.5),p95:p(.95),max:c?d[c-1]:0,over33:d.filter(function(x){return x>33}).length,over50:d.filter(function(x){return x>50}).length}));d=[];t0=n}requestAnimationFrame(f)}requestAnimationFrame(f)})();");
+            web.WebMessageReceived += (_, a) => { try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "phonebox-frames.log"), Environment.TickCount64 + " " + a.TryGetWebMessageAsString() + Environment.NewLine); } catch { } };
+        }
         Fit();
         _cc.IsVisible = true;
         web.Navigate($"http://127.0.0.1:{_port}/panel/?device={_device}");
@@ -230,7 +271,14 @@ internal sealed class PanelForm : Form
         if (others.Length == 0) return;
         var want = new RECT { L = others.Min(r => r.Left), T = others.Min(r => r.Top), R = others.Max(r => r.Right), B = others.Max(r => r.Bottom) };
         var tb = touch.Bounds;
-        if (tb.Left < want.R && tb.Right > want.L && tb.Top < want.B && tb.Bottom > want.T) return; // the touch monitor is in the middle: nothing to clip
+        if (tb.Left < want.R && tb.Right > want.L && tb.Top < want.B && tb.Bottom > want.T)
+        {
+            // the touch monitor sits inside the area of the others (below or between them): one clip rectangle cannot leave it out,
+            // so the mouse is pushed back at the edge by a hook
+            MouseGuard.Block(tb, others);
+            return;
+        }
+        MouseGuard.Ensure(Rectangle.Empty, others); // no blocking, but the mouse position is kept for the touch
         var v = SystemInformation.VirtualScreen;
         if (!GetClipCursor(out var cur)) return;
         var free = cur.L == v.Left && cur.T == v.Top && cur.R == v.Right && cur.B == v.Bottom;
@@ -240,6 +288,7 @@ internal sealed class PanelForm : Form
 
     void ReleaseMouse()
     {
+        MouseGuard.Release();
         var t = Target();
         if (t is null || !GetClipCursor(out var cur)) return;
         var others = Screen.AllScreens.Where(s => s.DeviceName != t.DeviceName).Select(s => s.Bounds).ToArray();
@@ -320,6 +369,7 @@ internal sealed class PanelForm : Form
         var id = (uint)((long)m.WParam & 0xFFFF);
         if (!GetPointerType(id, out var type) || type != PT_TOUCH || _cc is null || _env is null) return false;
         _lastTouch = DateTime.UtcNow;
+        MouseGuard.RestoreCursor();
         if (!_multi && m.Msg == WM_POINTERDOWN && _activeId != 0 && _activeId != id) { m.Result = IntPtr.Zero; return true; }  // a second finger is ignored
         if (!_multi && m.Msg != WM_POINTERDOWN && _activeId != 0 && _activeId != id) { m.Result = IntPtr.Zero; return true; }
         if (m.Msg == WM_POINTERDOWN && _activeId == 0) _activeId = id;
@@ -363,6 +413,8 @@ internal sealed class PanelForm : Form
         info.TouchOrientation = ti.orientation;
         info.TouchPressure = ti.pressure;
         try { _cc.SendPointerInput(kind, info); } catch { }
+        MouseGuard.RestoreCursor();
+        if (m.Msg is WM_POINTERDOWN or WM_POINTERUP) BeginInvoke(MouseGuard.RestoreCursor); // once more after Windows has finished the message
         m.Result = IntPtr.Zero;
         return true;
     }
@@ -373,5 +425,96 @@ internal sealed class PanelForm : Form
         var a = new POINT { X = r.L, Y = r.T }; var b = new POINT { X = r.R, Y = r.B };
         ScreenToClient(Handle, ref a); ScreenToClient(Handle, ref b);
         return Rectangle.FromLTRB(a.X, a.Y, b.X, b.Y);
+    }
+}
+
+/// <summary>
+/// Keeps the mouse out of one monitor that is not at the edge of the desktop (a clip rectangle cannot do that): a low-level mouse hook
+/// moves a pointer that would enter the monitor back to the nearest point that is on another monitor. Runs on the panel's UI thread.
+/// </summary>
+internal static class MouseGuard
+{
+    [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct MSLL { public PT pt; public uint mouseData, flags, time; public IntPtr extra; }
+    delegate IntPtr HookProc(int code, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, HookProc fn, IntPtr module, uint thread);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out PT p);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string? name);
+
+    static IntPtr _hook;
+    static HookProc? _proc; // kept alive for as long as the hook is installed
+    static Rectangle _block;
+    static Rectangle[] _others = [];
+    static int _gx, _gy; static bool _have; // where the mouse last was outside the touch monitor
+
+    /// <summary>Windows moves the cursor to the finger on a touch: put it back where the mouse had it.</summary>
+    public static void RestoreCursor()
+    {
+        if (!_have || !GetCursorPos(out var p)) return;
+        if (p.X != _gx || p.Y != _gy) SetCursorPos(_gx, _gy);
+    }
+
+    public static void Block(Rectangle block, Rectangle[] others)
+    {
+        Ensure(block, others);
+    }
+
+    public static void Ensure(Rectangle block, Rectangle[] others)
+    {
+        _block = block; _others = others;
+        if (_hook == IntPtr.Zero)
+        {
+            _proc = Callback;
+            _hook = SetWindowsHookEx(14, _proc, GetModuleHandle(null), 0); // WH_MOUSE_LL
+        }
+        if (GetCursorPos(out var p))
+        {
+            if (!block.IsEmpty && block.Contains(p.X, p.Y)) { var o = Outside(p.X, p.Y); SetCursorPos(o.X, o.Y); }
+            else if (!_have) { _gx = p.X; _gy = p.Y; _have = true; }
+        }
+    }
+
+    public static void Release()
+    {
+        if (_hook == IntPtr.Zero) return;
+        UnhookWindowsHookEx(_hook);
+        _hook = IntPtr.Zero; _proc = null;
+    }
+
+    /// <summary>The nearest point outside the blocked monitor that lies on one of the other monitors.</summary>
+    static Point Outside(int x, int y)
+    {
+        var b = _block;
+        Point[] c = [new(b.Left - 1, Math.Clamp(y, b.Top, b.Bottom - 1)), new(b.Right, Math.Clamp(y, b.Top, b.Bottom - 1)), new(Math.Clamp(x, b.Left, b.Right - 1), b.Top - 1), new(Math.Clamp(x, b.Left, b.Right - 1), b.Bottom)];
+        Point? best = null; var bestD = long.MaxValue;
+        foreach (var q in c)
+        {
+            if (!_others.Any(r => r.Contains(q))) continue;
+            // closest to where the mouse really was (not to where Windows just put it), so the cursor stays at the edge it came from
+            int rx = _have ? _gx : x, ry = _have ? _gy : y;
+            long d = (long)(q.X - rx) * (q.X - rx) + (long)(q.Y - ry) * (q.Y - ry);
+            if (d < bestD) { bestD = d; best = q; }
+        }
+        return best ?? new Point(b.Left - 1, b.Top - 1);
+    }
+
+    static IntPtr Callback(int code, IntPtr w, IntPtr l)
+    {
+        if (code >= 0)
+        {
+            var m = Marshal.PtrToStructure<MSLL>(l);
+            if (!_block.Contains(m.pt.X, m.pt.Y)) { _gx = m.pt.X; _gy = m.pt.Y; _have = true; }
+            if (_block.Contains(m.pt.X, m.pt.Y))
+            {
+                // a finger on the touch monitor is promoted by Windows to mouse input: drop it and leave the cursor where it was
+                var fromTouch = (m.flags & 1) != 0 || ((long)m.extra & 0xFFFFFF00L) == 0xFF515700L;
+                if (!fromTouch) { var o = Outside(m.pt.X, m.pt.Y); SetCursorPos(o.X, o.Y); }
+                return (IntPtr)1;
+            }
+        }
+        return CallNextHookEx(_hook, code, w, l);
     }
 }

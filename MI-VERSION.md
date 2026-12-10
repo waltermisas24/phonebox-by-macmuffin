@@ -58,7 +58,7 @@ Desde la 0.9.33 el programa trae su propia ventana del panel (`PhoneBoxAgent.exe
 
 Se enciende y apaga con **Modo escritorio**: el interruptor y la lista de monitores en Ajustes › General, o la casilla del clic derecho en el icono de PhoneBox. Por defecto elige el monitor táctil según Windows. Además, `scripts/abrir-panel-monitor.ps1` la maneja: `-List` numera los monitores, `-Monitor N -Shortcut` crea en el escritorio el acceso **Modo tactil PhoneBox** (un clic enciende el modo táctil y otro lo apaga), `-Install` lo deja arrancando solo al iniciar sesión, `-Stop` lo cierra. Si el programa instalado es anterior a la 0.9.33, el script usa Edge con una capa táctil propia (`-NoNative` lo fuerza).
 
-Si Windows trata la pantalla como una tableta gráfica del monitor principal (el toque cae en otra pantalla), `scripts/asignar-toque.ps1 -Monitor <nombre>` corrige la asignación (pide administrador; `-Restore` la deshace).
+Si Windows trata la pantalla como una tableta gráfica del monitor principal (el dedo mueve el cursor), Ajustes › General › Modo escritorio lo detecta y muestra el botón **Reparar toque**: un clic y un aviso de administrador de Windows. Pasa cuando cambia la identidad del monitor (controlador, cable, otro monitor). Por debajo usa `scripts/asignar-toque.ps1` (`-Monitor <nombre>`, `-Restore` para deshacer).
 
 ## Ramas
 

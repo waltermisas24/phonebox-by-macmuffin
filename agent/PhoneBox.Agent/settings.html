@@ -583,6 +583,10 @@ nav a.on::before { color: var(--accent); }
         <div class="row" style="margin-bottom:12px"><label class="switch"><input type="checkbox" id="deskOn"><span></span></label> <span data-i18n="s.desk.enable">Turn on desktop mode</span></div>
         <div class="field" style="margin-top:10px"><label for="deskMonitor" data-i18n="s.desk.monitor">Monitor</label>
           <select id="deskMonitor"></select></div>
+        <div id="deskWarn" class="hint" hidden style="margin:10px 0 0;padding:10px;border:1px solid #f59e0b;border-radius:8px">
+          <span data-i18n="s.desk.touchWarn">Windows does not send the touch to this monitor: a finger on it moves the mouse cursor instead of touching the panel.</span>
+          <div class="row" style="margin-top:8px;gap:10px;align-items:center"><button class="btn" id="deskFix" data-i18n="s.desk.fix">Fix touch</button><span data-i18n="s.desk.fixHint">Windows asks for administrator permission once.</span></div>
+        </div>
         <p class="hint" style="margin:8px 0 0" data-i18n="s.desk.hint">The panel fills a monitor as a window of its own.</p>
       </div>
 
@@ -4351,6 +4355,7 @@ function renderDesk(d) {
   sel.value = d.monitor || '';
   if (sel.value !== (d.monitor || '')) sel.value = '';
   $('deskOn').checked = !!d.on;
+  $('deskWarn').hidden = !d.touchMismatch;
 }
 async function deskSend(body) {
   if (deskBusy) return;
@@ -4370,7 +4375,14 @@ async function loadDesk() {
     renderDesk(await r.json());
     $('deskOn').onchange = () => deskSend({ on: $('deskOn').checked });
     $('deskMonitor').onchange = () => deskSend({ monitor: $('deskMonitor').value });
-    setInterval(async () => { if (!deskBusy && !document.hidden) { try { const x = await fetch('/api/desktop-mode'); if (x.ok) { const d = await x.json(); $('deskOn').checked = !!d.on; } } catch { } } }, 4000);
+    $('deskFix').onclick = async () => {
+      try {
+        const r = await fetch('/api/desktop-mode/fix-touch', { method: 'POST' });
+        if (!r.ok) { toast((await r.json()).error || 'Error', true); return; }
+        toast(t('s.desk.fixing'));
+      } catch (e) { toast(String(e), true); }
+    };
+    setInterval(async () => { if (!deskBusy && !document.hidden) { try { const x = await fetch('/api/desktop-mode'); if (x.ok) { const d = await x.json(); $('deskOn').checked = !!d.on; $('deskWarn').hidden = !d.touchMismatch; } } catch { } } }, 4000);
   } catch { }
 }
 loadDesk();

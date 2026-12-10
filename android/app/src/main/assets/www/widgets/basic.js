@@ -323,10 +323,12 @@ W.stat = {
         const s = D.state;
         if (!s) return;
         const [v, u] = metricText(m, s);
-        val.textContent = v;
-        unit.textContent = u;
         const pctVal = m.pct?.(s);
-        lbl.textContent = pctVal != null && m.label === 'RAM' ? `${tp('RAM')} (${Math.round(pctVal)}%)` : tp(m.label);
+        // memory: the big number is the share in use; the used / total GB stay in the line below
+        const ramShare = o.metric === 'ram' && pctVal != null;
+        val.textContent = ramShare ? String(Math.round(pctVal)) : v;
+        unit.textContent = ramShare ? '%' : u;
+        lbl.textContent = tp(m.label);
         sub.replaceChildren(h('bdi', null, m.sub?.(s) || ' '));
         chart(canvas, [{ data: hist[m.hist || o.metric] || hist.cpu, color: c, max: m.max(s) }]);
       },
