@@ -24,6 +24,8 @@
   Nombre del monitor segun -List (por ejemplo \\.\DISPLAY3). Con -Install se guarda este nombre, que es mas estable que el numero.
 .PARAMETER AllowMouse
   Deja que el raton tambien entre al monitor tactil (por defecto no entra: ahi solo va el toque).
+.PARAMETER MultiTouch
+  Permite varios dedos a la vez (pellizco). Por defecto solo cuenta el primer dedo: un pulgar apoyado en la pantalla no abre la vista de paginas sin querer.
 .PARAMETER Device
   Nombre del dispositivo en PhoneBox (Ajustes > Telefonos): tiene sus propias paginas. Letras y numeros.
 .PARAMETER DryRun
@@ -40,6 +42,7 @@ param(
     [switch]$Supervise,
     [switch]$AllowMouse,
     [switch]$Overlay,
+    [switch]$MultiTouch,
     [switch]$Toggle,
     [switch]$Shortcut,
     [string]$Device = 'monitor',
@@ -232,11 +235,14 @@ public class TouchOverlay : Form {
     [DllImport("user32.dll")] static extern bool GetPointerInfo(uint id, out PINFO p);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
 
-    string profile; ClientWebSocket ws; double dpr = 1; int cmd = 10;
+    string profile; ClientWebSocket ws; double dpr = 1; int cmd = 10; bool multi;
     SortedDictionary<uint, PT> pts = new SortedDictionary<uint, PT>();
+    System.Collections.Concurrent.BlockingCollection<string> queue = new System.Collections.Concurrent.BlockingCollection<string>(2000);
+    double lastTs = 0;
 
-    public TouchOverlay(string profileDir) {
-        profile = profileDir;
+    public TouchOverlay(string profileDir, bool multiTouch) {
+        profile = profileDir; multi = multiTouch;
+        Thread sender = new Thread(SendLoop); sender.IsBackground = true; sender.Start();
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true;
         StartPosition = FormStartPosition.Manual; BackColor = Color.Black; Opacity = 0.01;
     }
@@ -285,10 +291,19 @@ public class TouchOverlay : Form {
             }
         } catch { }
     }
-    void Send(string s) {
-        ClientWebSocket c = ws; if (c == null || c.State != WebSocketState.Open) return;
-        try { c.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(s)), WebSocketMessageType.Text, true, new CancellationTokenSource(800).Token).Wait(); }
-        catch { Drop(); }
+    // Los toques se envian desde su propio hilo, en orden: la ventana nunca espera a la red.
+    void Send(string s) { if (!queue.TryAdd(s)) { string x; queue.TryTake(out x); queue.TryAdd(s); } }
+    void SendLoop() {
+        foreach (string s in queue.GetConsumingEnumerable()) {
+            ClientWebSocket c = ws; if (c == null || c.State != WebSocketState.Open) continue;
+            try { c.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(s)), WebSocketMessageType.Text, true, CancellationToken.None).Wait(1500); }
+            catch { Drop(); }
+        }
+    }
+    // Hora real del toque (segundos desde 1970), para que Edge calcule bien la velocidad del deslizamiento.
+    static double Stamp(uint tickMs) {
+        uint ago = unchecked((uint)Environment.TickCount - tickMs); if (ago > 1000) ago = 0;
+        return (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds - ago / 1000.0;
     }
     void Dispatch(string type, uint skip) {
         StringBuilder sb = new StringBuilder(); bool first = true;
@@ -299,12 +314,13 @@ public class TouchOverlay : Form {
               .Append(",\"y\":").Append(((kv.Value.Y - Top) / dpr).ToString("0.##", CultureInfo.InvariantCulture))
               .Append(",\"id\":").Append(kv.Key).Append('}');
         }
-        Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchTouchEvent\",\"params\":{\"type\":\"" + type + "\",\"touchPoints\":[" + sb + "]}}");
+        if (lastTs <= 0) lastTs = Stamp((uint)Environment.TickCount);
+        Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchTouchEvent\",\"params\":{\"type\":\"" + type + "\",\"timestamp\":" + lastTs.ToString("0.000", CultureInfo.InvariantCulture) + ",\"touchPoints\":[" + sb + "]}}");
     }
     void End(uint id) {
         if (!pts.ContainsKey(id)) return;
         if (pts.Count > 1) { Dispatch("touchMove", id); pts.Remove(id); }
-        else { pts.Remove(id); Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchTouchEvent\",\"params\":{\"type\":\"touchEnd\",\"touchPoints\":[]}}"); }
+        else { pts.Remove(id); Send("{\"id\":" + (cmd++) + ",\"method\":\"Input.dispatchTouchEvent\",\"params\":{\"type\":\"touchEnd\",\"timestamp\":" + lastTs.ToString("0.000", CultureInfo.InvariantCulture) + ",\"touchPoints\":[]}}"); }
     }
 
     protected override void WndProc(ref Message m) {
@@ -319,6 +335,8 @@ public class TouchOverlay : Form {
                     PINFO pi;
                     if (GetPointerInfo(id, out pi)) {
                         bool known = pts.ContainsKey(id);
+                        lastTs = Stamp(pi.time);
+                        if (!known && !multi && pts.Count > 0) { m.Result = IntPtr.Zero; return; } // un solo dedo: los demas se ignoran
                         if (msg == 0x246 || known) {
                             pts[id] = pi.px;
                             Dispatch(msg == 0x246 ? "touchStart" : "touchMove", uint.MaxValue);
@@ -333,7 +351,7 @@ public class TouchOverlay : Form {
 }
 '@
     [void][PbWin]::SetProcessDPIAware()
-    $form = New-Object TouchOverlay($profile)
+    $form = New-Object TouchOverlay($profile, [bool]$MultiTouch)
     $form.Show()
     $n = 0
     while ($true) {
@@ -393,7 +411,7 @@ if (-not $Supervise) {
     if (-not $t) { Write-Host 'El monitor elegido no esta conectado; el vigilante esperara a que lo este.' }
     $argLine = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" -Supervise -Device $Device -Port $Port" +
         $(if ($Display) { " -Display `"$Display`"" } elseif ($Monitor -ge 0) { " -Monitor $Monitor" } else { '' }) +
-        $(if ($AllowMouse) { ' -AllowMouse' } else { '' })
+        $(if ($AllowMouse) { ' -AllowMouse' } else { '' }) + $(if ($MultiTouch) { ' -MultiTouch' } else { '' })
     if ($Install) {
         $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
         $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -438,7 +456,7 @@ while ($true) {
         if ($tick % 6 -eq 0 -and $t) {
             $b = $t.Bounds
             if (-not (Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match 'abrir-panel-monitor' -and $_.CommandLine -match '-Overlay' })) {
-                Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList ('-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Overlay -Device ' + $Device + ' -Port ' + $Port + ' -Display "' + $t.DeviceName + '"')
+                Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList ('-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Overlay -Device ' + $Device + ' -Port ' + $Port + ' -Display "' + $t.DeviceName + '"' + $(if ($MultiTouch) { ' -MultiTouch' } else { '' }))
             }
             $edge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile) })
             if ($edge.Count -eq 0) {
