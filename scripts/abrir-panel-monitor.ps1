@@ -20,6 +20,8 @@
   Numero del monitor segun -List. Por defecto, el primero que no sea el principal.
 .PARAMETER Display
   Nombre del monitor segun -List (por ejemplo \\.\DISPLAY3). Con -Install se guarda este nombre, que es mas estable que el numero.
+.PARAMETER AllowMouse
+  Deja que el raton tambien entre al monitor tactil (por defecto no entra: ahi solo va el toque).
 .PARAMETER Device
   Nombre del dispositivo en PhoneBox (Ajustes > Telefonos): tiene sus propias paginas. Letras y numeros.
 .PARAMETER DryRun
@@ -34,6 +36,7 @@ param(
     [switch]$Stop,
     [switch]$DryRun,
     [switch]$Supervise,
+    [switch]$AllowMouse,
     [string]$Device = 'monitor',
     [int]$Port = 8765
 )
@@ -59,6 +62,19 @@ public static class PbWin {
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern bool GetClipCursor(out RECT r);
+    [DllImport("user32.dll")] static extern bool ClipCursor(ref RECT r);
+
+    // Mantiene el raton dentro del rectangulo dado (el escritorio sin el monitor tactil) sin pisar a un juego que ya
+    // lo haya limitado a su ventana: solo actua si el raton esta libre (limitado al escritorio entero) o ya a nuestro rectangulo.
+    public static void KeepMouseIn(int l, int t, int r, int b, int vl, int vt, int vr, int vb) {
+        RECT cur; if (!GetClipCursor(out cur)) return;
+        bool free = cur.L == vl && cur.T == vt && cur.R == vr && cur.B == vb;
+        bool ours = cur.L == l && cur.T == t && cur.R == r && cur.B == b;
+        if (!free || ours) return;
+        RECT want = new RECT { L = l, T = t, R = r, B = b };
+        ClipCursor(ref want);
+    }
 
     const int GWL_EXSTYLE = -20;
     const int WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000;
@@ -175,7 +191,8 @@ if (-not $Supervise) {
     } else { $script = $PSCommandPath }
     if (-not $t) { Write-Host 'El monitor elegido no esta conectado; el vigilante esperara a que lo este.' }
     $argLine = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" -Supervise -Device $Device -Port $Port" +
-        $(if ($Display) { " -Display `"$Display`"" } elseif ($Monitor -ge 0) { " -Monitor $Monitor" } else { '' })
+        $(if ($Display) { " -Display `"$Display`"" } elseif ($Monitor -ge 0) { " -Monitor $Monitor" } else { '' }) +
+        $(if ($AllowMouse) { ' -AllowMouse' } else { '' })
     if ($Install) {
         $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
         $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -198,10 +215,25 @@ $mutex = New-Object Threading.Mutex($false, "Local\PhoneBoxPanel-$Device")
 if (-not $mutex.WaitOne(0)) { return }
 New-Item -ItemType Directory -Force $profile | Out-Null
 $lastStart = [datetime]::MinValue
+$tick = 0
 while ($true) {
     try {
         $t = Resolve-Target
-        if ($t) {
+        # el raton no entra al monitor tactil: ahi solo va el toque (cada medio segundo; un juego que limite el raton a su ventana manda)
+        if ($t -and -not $AllowMouse) {
+            $others = @([Windows.Forms.Screen]::AllScreens | Where-Object { $_.DeviceName -ne $t.DeviceName })
+            if ($others.Count -gt 0) {
+                $l = ($others | ForEach-Object { $_.Bounds.Left } | Measure-Object -Minimum).Minimum
+                $tp = ($others | ForEach-Object { $_.Bounds.Top } | Measure-Object -Minimum).Minimum
+                $r = ($others | ForEach-Object { $_.Bounds.Right } | Measure-Object -Maximum).Maximum
+                $bt = ($others | ForEach-Object { $_.Bounds.Bottom } | Measure-Object -Maximum).Maximum
+                $tb = $t.Bounds
+                $overlap = ($tb.Left -lt $r) -and ($tb.Right -gt $l) -and ($tb.Top -lt $bt) -and ($tb.Bottom -gt $tp)
+                $v = [Windows.Forms.SystemInformation]::VirtualScreen
+                if (-not $overlap) { [PbWin]::KeepMouseIn($l, $tp, $r, $bt, $v.Left, $v.Top, $v.Right, $v.Bottom) }
+            }
+        }
+        if ($tick % 6 -eq 0 -and $t) {
             $b = $t.Bounds
             $edge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile) })
             if ($edge.Count -eq 0) {
@@ -218,5 +250,6 @@ while ($true) {
             }
         }
     } catch { }
-    Start-Sleep -Seconds 3
+    $tick++
+    Start-Sleep -Milliseconds 500
 }
