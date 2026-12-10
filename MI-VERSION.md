@@ -32,3 +32,20 @@ adb shell am broadcast -n net.oxog.phonebox.deskpanel/.KioskReleaseReceiver
 ```
 
 No quites la depuración USB: es la vía de salida.
+
+## Instalar esta versión en otro PC
+
+El instalador (`setup.ps1`) descarga **solo** el último *Release* de este repositorio (no el de Ersin). En PowerShell normal (sin administrador):
+
+```powershell
+irm https://raw.githubusercontent.com/waltermisas24/phonebox-by-macmuffin/mi-version/setup.ps1 | iex
+```
+
+Instala adb si falta, comprueba el SHA-256, instala el programa en `%LOCALAPPDATA%\PhoneBox\app`, deja el arranque con Windows (pregunta) y, con la tablet por USB y la depuración USB activada, instala la app. La configuración empieza en blanco. Esta versión no se actualiza sola: se vuelve a ejecutar el instalador con cada Release nuevo.
+
+### Publicar un Release (para quien mantiene el repositorio)
+
+1. Compilar: `dotnet publish agent/PhoneBox.Agent -c Release -f net10.0-windows10.0.19041.0 -r win-x64 --self-contained true -p:PublishSingleFile=true -o <carpeta>` y `android\gradlew assembleRelease`.
+2. Archivos con estos nombres exactos (X.Y.Z = versión): `PhoneBoxAgent-X.Y.Z-win-x64.zip` (el `.exe` y sus archivos en la raíz del zip, sin `.pdb`), `PhoneBox-X.Y.Z.apk` y `SHA256SUMS-X.Y.Z.txt` (líneas `hash  nombre`).
+3. En GitHub › Releases › *Draft a new release*, etiqueta `vX.Y.Z`, adjuntar los tres archivos y publicar.
+4. Firmar siempre el APK con la misma llave; si no, las tablets ya instaladas exigirán desinstalar primero.
