@@ -41,7 +41,9 @@ El instalador (`setup.ps1`) descarga **solo** el último *Release* de este repos
 irm https://raw.githubusercontent.com/waltermisas24/phonebox-by-macmuffin/mi-version/setup.ps1 | iex
 ```
 
-Instala adb si falta, comprueba el SHA-256, instala el programa en `%LOCALAPPDATA%\PhoneBox\app`, deja el arranque con Windows (pregunta) y, con la tablet por USB y la depuración USB activada, instala la app. La configuración empieza en blanco. Esta versión no se actualiza sola: se vuelve a ejecutar el instalador con cada Release nuevo.
+Instala adb si falta, comprueba el SHA-256, instala el programa en `%LOCALAPPDATA%\PhoneBox\app`, deja el arranque con Windows (pregunta) y, con la tablet por USB y la depuración USB activada, instala la app. La configuración empieza en blanco; para partir de unas páginas de ejemplo (sin claves ni datos personales), en Ajustes › Páginas › *Importar* se elige `extras/mi-version-paginas.json` (se descarga desde este repositorio).
+
+**Actualizaciones:** una copia instalada con este instalador consulta los Releases de este repositorio cada 6 horas (comprobando el SHA-256). Si hay uno nuevo, el PC avisa y en Ajustes › General › Actualizaciones aparece *Actualizar ahora*, que instala el programa y la app de la tablet por USB. No se instala nada solo, salvo que se marque la opción automática. Una copia que se ejecuta desde otra carpeta no consulta nada ni muestra avisos.
 
 ### Publicar un Release (para quien mantiene el repositorio)
 

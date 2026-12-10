@@ -433,6 +433,14 @@ public class UpdateServiceTests
     public void TokenOnlyGoesToTheGitHubApi(string url, bool expected) => Assert.Equal(expected, UpdateService.IsGitHubApi(url));
 
     [Fact]
+    public void ThisVersionLooksForReleasesInItsOwnRepositoryAndAsksBeforeInstalling()
+    {
+        var updates = new UpdateConfig();
+        Assert.Equal("waltermisas24/phonebox-by-macmuffin", updates.Repo);
+        Assert.False(updates.Auto);
+    }
+
+    [Fact]
     public void TimeoutsAndHttpErrorsAreTransientButOurCancellationIsNot()
     {
         using var cancelled = new CancellationTokenSource();
