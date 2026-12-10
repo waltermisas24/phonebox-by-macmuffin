@@ -568,6 +568,14 @@ export const shortCpu = (n) => (n || '').replace(/^(AMD|Intel\(R\))\s*/, '').spl
 export const gpuOf = (s) => s?.pc?.gpu;
 /** All GPUs, main one first (older agents only send pc.gpu). */
 export const gpusOf = (s) => (s?.pc?.gpus?.length ? s.pc.gpus : s?.pc?.gpu ? [s.pc.gpu] : []);
+// The maker of a CPU or GPU from its name, for the faint logo on its tile (style.css .t-brand); '' when unknown.
+export const brandOf = (n) => {
+  const x = String(n || '');
+  if (/nvidia|geforce|\brtx\b|\bgtx\b|quadro|tesla/i.test(x)) return 'nvidia';
+  if (/\bamd\b|ryzen|radeon|epyc|threadripper|athlon/i.test(x)) return 'amd';
+  if (/intel|\bxeon\b|pentium|celeron|\barc\b|\biris\b/i.test(x)) return 'intel';
+  return '';
+};
 export const shortGpu = (n) => (n || 'GPU').replace(/^(NVIDIA|AMD|Intel\(R\))\s+/i, '').replace(/\((TM|R)\)/gi, '').replace(/\s+/g, ' ').trim();
 /**
  * The memory a GPU works with. A graphics card: its own VRAM. An integrated GPU has only a small carve-out and lives

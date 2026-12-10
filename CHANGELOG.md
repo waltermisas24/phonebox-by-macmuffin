@@ -4,6 +4,8 @@
 
 ## 0.9.33 — 2026-12-10
 
+- CPU, GPU, VRAM and GPU temperature tiles show a faint logo of the maker (AMD, NVIDIA or Intel), taken from the
+  component's name, in the tile's corner. The logos are simple wordmarks drawn in `style.css`, not the official artwork.
 - Touch panel on a touch monitor, as a window of its own (`PhoneBoxAgent.exe --panel --display <monitor>`): the panel fills
   that monitor, receives the touch itself, never takes the focus from a game, does not move the mouse cursor and keeps the
   mouse out of that monitor. It is called **Desktop mode**: a switch and a monitor list in Settings › General, and a checkbox in the tray
