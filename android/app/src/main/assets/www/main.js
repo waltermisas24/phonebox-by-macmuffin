@@ -3421,10 +3421,29 @@ function applyWallpaper(w = {}) {
     style.setProperty('--wp-card-filter', blur ? `blur(${0.62 * blur}px)` : 'none'); // a card is the page, smaller
   }
   if (rev !== wallpaperRev) {
-    el.style.backgroundImage = `url("${API}/wallpaper?v=${encodeURIComponent(String(rev))}")`;
-    cards.setProperty('--wp-image', el.style.backgroundImage);
     wallpaperRev = rev;
+    showWallpaper(el, cards, rev, 0);
   }
+}
+
+/**
+ * Sets the picture only once it has loaded. A picture asked for before the computer answers (the tablet has just
+ * started, the cable is still coming up) fails, and the browser remembers that failure for the same address: the page
+ * would stay without its wallpaper until the app is restarted. A failed try is repeated under a new address.
+ */
+function showWallpaper(el, cards, rev, attempt) {
+  const url = `${API}/wallpaper?v=${encodeURIComponent(String(rev))}${attempt ? `&try=${attempt}` : ''}`;
+  const img = new Image();
+  img.onload = () => {
+    if (wallpaperRev !== rev) return; // another picture was chosen meanwhile
+    el.style.backgroundImage = `url("${url}")`;
+    cards.setProperty('--wp-image', el.style.backgroundImage);
+  };
+  img.onerror = () => {
+    if (wallpaperRev !== rev || attempt >= 40) return;
+    setTimeout(() => { if (wallpaperRev === rev) showWallpaper(el, cards, rev, attempt + 1); }, Math.min(15_000, 2000 + attempt * 1000));
+  };
+  img.src = url;
 }
 
 export function applyDisplay() {
