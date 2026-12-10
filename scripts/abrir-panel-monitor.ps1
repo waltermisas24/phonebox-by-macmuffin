@@ -1,23 +1,25 @@
 <#
 .SYNOPSIS
-  Abre el panel de PhoneBox en pantalla completa en un monitor concreto (por ejemplo un monitor portatil tactil).
+  Deja el panel de PhoneBox en pantalla completa en un monitor concreto (por ejemplo un monitor portatil tactil),
+  sin robar nunca el foco al juego o programa que estes usando en otra pantalla.
 
 .DESCRIPTION
-  El panel es una pagina del propio programa (http://127.0.0.1:8765/panel/). Este script la abre con Edge (o Chrome) en su
-  propia ventana de aplicacion, la lleva al monitor elegido y la pone a pantalla completa. Usa un perfil de navegador
-  aparte, asi que no toca tu Edge normal. No necesita administrador ni instalar nada.
+  El panel es una pagina del propio programa (http://127.0.0.1:8765/panel/). Este script la abre con Edge en modo quiosco
+  (pantalla completa, sin barras ni menus), la fija en el monitor elegido y la marca como ventana que NO se activa:
+  tocarla no le quita el foco a otra ventana (un juego, por ejemplo), no aparece en la barra de tareas ni en Alt+Tab y
+  queda por encima de la barra de Windows de ese monitor. Un vigilante escondido la vuelve a abrir si se cierra y la
+  recoloca si el monitor se reconecta. Usa un perfil de Edge aparte; no toca tu Edge normal. No pide administrador.
 
-    .\abrir-panel-monitor.ps1 -List                 muestra los monitores y su numero
-    .\abrir-panel-monitor.ps1 -Monitor 1            abre el panel en el monitor 1
-    .\abrir-panel-monitor.ps1 -Monitor 1 -Install   ademas lo deja abriendose solo al iniciar sesion en Windows
+    .\abrir-panel-monitor.ps1 -List                 muestra los monitores, con su numero y nombre
+    .\abrir-panel-monitor.ps1 -Monitor 2            lo abre en el monitor 2 (queda en segundo plano)
+    .\abrir-panel-monitor.ps1 -Monitor 2 -Install   ademas lo deja abriendose solo al iniciar sesion
+    .\abrir-panel-monitor.ps1 -Stop                 lo cierra (panel y vigilante)
     .\abrir-panel-monitor.ps1 -Uninstall            quita el arranque automatico
 
 .PARAMETER Monitor
-  Numero del monitor segun -List (0 es el primero de la lista). Por defecto, el primero que no sea el principal.
-.PARAMETER Windowed
-  Sin pantalla completa (ventana normal en ese monitor).
-.PARAMETER Install
-  Crea el acceso de arranque en la carpeta Inicio y copia este script a %LOCALAPPDATA%\PhoneBox.
+  Numero del monitor segun -List. Por defecto, el primero que no sea el principal.
+.PARAMETER Display
+  Nombre del monitor segun -List (por ejemplo \\.\DISPLAY3). Con -Install se guarda este nombre, que es mas estable que el numero.
 .PARAMETER Device
   Nombre del dispositivo en PhoneBox (Ajustes > Telefonos): tiene sus propias paginas. Letras y numeros.
 .PARAMETER DryRun
@@ -26,10 +28,12 @@
 param(
     [switch]$List,
     [int]$Monitor = -1,
-    [switch]$Windowed,
+    [string]$Display = '',
     [switch]$Install,
     [switch]$Uninstall,
+    [switch]$Stop,
     [switch]$DryRun,
+    [switch]$Supervise,
     [string]$Device = 'monitor',
     [int]$Port = 8765
 )
@@ -39,117 +43,180 @@ if ($Device -notmatch '^[A-Za-z0-9]{1,32}$') { throw 'Device: solo letras y nume
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class PbWin {
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
-    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder sb, int n);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+
+    const int GWL_EXSTYLE = -20;
+    const int WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000;
+
+    // La ventana principal de Edge (la mas grande y visible) entre los procesos dados.
+    public static IntPtr Find(uint[] pids) {
+        var set = new HashSet<uint>(pids);
+        IntPtr best = IntPtr.Zero; long bestArea = 0;
+        EnumWindows((h, l) => {
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            if (!set.Contains(pid) || !IsWindowVisible(h)) return true;
+            var sb = new StringBuilder(64); GetClassName(h, sb, 64);
+            if (sb.ToString() != "Chrome_WidgetWin_1") return true;
+            RECT r; GetWindowRect(h, out r);
+            long area = (long)(r.R - r.L) * (r.B - r.T);
+            if (area > bestArea) { bestArea = area; best = h; }
+            return true;
+        }, IntPtr.Zero);
+        return best;
+    }
+
+    // true si la ventana no esta ya como debe: en el monitor, sin activarse, sin barra de tareas.
+    public static bool NeedsPin(IntPtr h, int x, int y, int w, int hh) {
+        RECT r; GetWindowRect(h, out r);
+        int ex = GetWindowLong(h, GWL_EXSTYLE);
+        bool style = (ex & WS_EX_NOACTIVATE) != 0 && (ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_APPWINDOW) == 0;
+        return !style || r.L != x || r.T != y || (r.R - r.L) != w || (r.B - r.T) != hh;
+    }
+
+    // Que tocarla no la active (no le quita el foco al juego), que no salga en la barra de tareas y que quede encima.
+    public static void Pin(IntPtr h, int x, int y, int w, int hh) {
+        ShowWindow(h, 4); // SW_SHOWNOACTIVATE
+        int ex = GetWindowLong(h, GWL_EXSTYLE);
+        SetWindowLong(h, GWL_EXSTYLE, (ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW);
+        // HWND_TOPMOST; SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW
+        SetWindowPos(h, new IntPtr(-1), x, y, w, hh, 0x10 | 0x20 | 0x40);
+    }
 }
 '@
-[void][PbWin]::SetProcessDPIAware()   # coordenadas en pixeles reales, tambien con monitores a distinta escala
+[void][PbWin]::SetProcessDPIAware()   # pixeles reales, tambien con monitores a distinta escala
 
+$dir = Join-Path $env:LOCALAPPDATA 'PhoneBox'
+$profile = Join-Path $dir 'panel-perfil'
+$link = Join-Path ([Environment]::GetFolderPath('Startup')) 'PhoneBox panel.lnk'
 $screens = @([Windows.Forms.Screen]::AllScreens)
+
 if ($List) {
     for ($i = 0; $i -lt $screens.Count; $i++) {
         $s = $screens[$i]
-        '{0}: {1}x{2} en ({3},{4}){5}' -f $i, $s.Bounds.Width, $s.Bounds.Height, $s.Bounds.X, $s.Bounds.Y, $(if ($s.Primary) { '  [principal]' } else { '' })
+        '{0}: {1}x{2} en ({3},{4})  {5}{6}' -f $i, $s.Bounds.Width, $s.Bounds.Height, $s.Bounds.X, $s.Bounds.Y, $s.DeviceName, $(if ($s.Primary) { '  [principal]' } else { '' })
     }
     return
 }
 
-$dir = Join-Path $env:LOCALAPPDATA 'PhoneBox'
-$startup = [Environment]::GetFolderPath('Startup')
-$link = Join-Path $startup 'PhoneBox panel.lnk'
+function Get-PanelProcesses {
+    # los procesos de Edge de nuestro perfil y los vigilantes de este script (excluyendose a si mismo)
+    $edge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile) })
+    $watch = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'abrir-panel-monitor' -and $_.CommandLine -match '-Supervise' })
+    [pscustomobject]@{ Edge = $edge; Watchers = $watch }
+}
 
+if ($Stop) {
+    $p = Get-PanelProcesses
+    foreach ($w in $p.Watchers) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
+    foreach ($e in $p.Edge) { Stop-Process -Id $e.ProcessId -Force -ErrorAction SilentlyContinue }
+    Write-Host "Panel cerrado ($($p.Watchers.Count) vigilante(s), $($p.Edge.Count) proceso(s) de Edge)."
+    return
+}
 if ($Uninstall) {
     Remove-Item $link -ErrorAction SilentlyContinue
-    Write-Host 'Arranque automatico del panel quitado.'
+    Write-Host 'Arranque automatico del panel quitado. (Para cerrar el panel ahora: -Stop)'
     return
 }
 
-if ($Monitor -lt 0) {
-    $Monitor = 0
-    for ($i = 0; $i -lt $screens.Count; $i++) { if (-not $screens[$i].Primary) { $Monitor = $i; break } }
+function Resolve-Target {
+    $all = @([Windows.Forms.Screen]::AllScreens)
+    if ($Display) { return $all | Where-Object { $_.DeviceName -eq $Display } | Select-Object -First 1 }
+    if ($Monitor -ge 0) { if ($Monitor -lt $all.Count) { return $all[$Monitor] } else { return $null } }
+    return $all | Where-Object { -not $_.Primary } | Select-Object -First 1
 }
 
-if ($Install) {
-    if (-not $PSCommandPath) { throw 'Guarda el script en un archivo y ejecutalo desde ahi para usar -Install.' }
-    New-Item -ItemType Directory -Force $dir | Out-Null
-    $copy = Join-Path $dir 'abrir-panel-monitor.ps1'
-    if ((Resolve-Path $PSCommandPath).Path -ne $copy) { Copy-Item $PSCommandPath $copy -Force }
-    $args2 = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$copy`" -Monitor $Monitor -Device $Device -Port $Port" + $(if ($Windowed) { ' -Windowed' } else { '' })
-    if ($DryRun) { Write-Host "Crearia $link -> powershell.exe $args2"; return }
-    $shell = New-Object -ComObject WScript.Shell
-    $lnk = $shell.CreateShortcut($link)
-    $lnk.TargetPath = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
-    $lnk.Arguments = $args2
-    $lnk.WorkingDirectory = $dir
-    $lnk.WindowStyle = 7
-    $lnk.Description = 'Panel de PhoneBox en el monitor'
-    $lnk.Save()
-    Write-Host "Arranque automatico creado: $link"
-}
-
-# el navegador: Edge viene con Windows 10/11; Chrome si no hay Edge
 $browser = @(
     "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
-    "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
-    "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
-    "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
+    "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $browser) { throw 'No encontre Microsoft Edge ni Google Chrome.' }
-
-# si el monitor no esta conectado (por ejemplo al iniciar sesion), esperar un poco y, si no aparece, no abrir nada
-$deadline = (Get-Date).AddSeconds($(if ($Install -or $DryRun) { 0 } else { 60 }))
-while ($Monitor -ge @([Windows.Forms.Screen]::AllScreens).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 3 }
-$screens = @([Windows.Forms.Screen]::AllScreens)
-if ($Monitor -ge $screens.Count) {
-    if ($DryRun -or $Install) { Write-Host "El monitor $Monitor no esta conectado ahora; el panel se abrira cuando lo este al iniciar sesion." }
-    else { Write-Host "El monitor $Monitor no esta conectado: no se abre el panel." }
-    if (-not $Install) { return }
-}
-if ($Monitor -lt $screens.Count) { $target = $screens[$Monitor].Bounds }
-
+if (-not $browser) { throw 'No encontre Microsoft Edge (viene con Windows 10/11).' }
 $url = "http://127.0.0.1:$Port/panel/?device=$Device"
-$profile = Join-Path $dir 'panel-perfil'
-$x = if ($target) { $target.X + 60 } else { 0 }
-$y = if ($target) { $target.Y + 60 } else { 0 }
-$flags = @("--app=$url", "--user-data-dir=`"$profile`"", "--window-position=$x,$y", '--window-size=900,500',
-    '--overscroll-history-navigation=0', '--disable-pinch', '--no-first-run', '--no-default-browser-check', '--disable-features=Translate')
-if ($DryRun) { Write-Host "Abriria: `"$browser`" $($flags -join ' ')"; if ($target) { Write-Host "En el monitor ${Monitor}: $($target.Width)x$($target.Height) en ($($target.X),$($target.Y)) $(if (-not $Windowed) { '+ pantalla completa' })" }; return }
-if ($Install -and -not $target) { return }
 
-# esperar al programa (el panel no carga sin el)
-$until = (Get-Date).AddSeconds(90)
-while ($true) {
-    try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1', $Port); $c.Close(); break } catch { }
-    if ((Get-Date) -gt $until) { throw "PhoneBox no responde en el puerto $Port. Abrelo desde el menu Inicio y repite." }
-    Start-Sleep -Seconds 2
+function Get-EdgeArgs($b) {
+    @('--kiosk', $url, '--edge-kiosk-type=fullscreen', "--user-data-dir=`"$profile`"", "--window-position=$($b.X),$($b.Y)",
+      '--no-first-run', '--no-default-browser-check', '--disable-pinch', '--overscroll-history-navigation=0',
+      '--disable-features=Translate', '--noerrdialogs', '--disable-session-crashed-bubble')
 }
 
-New-Item -ItemType Directory -Force $profile | Out-Null
-$p = Start-Process -FilePath $browser -ArgumentList $flags -PassThru
-# la ventana de la aplicacion: la del proceso que usa nuestro perfil
-$hwnd = [IntPtr]::Zero
-for ($n = 0; $n -lt 60 -and $hwnd -eq [IntPtr]::Zero; $n++) {
-    Start-Sleep -Milliseconds 500
-    foreach ($proc in Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($browser)) -ErrorAction SilentlyContinue) {
-        if ($proc.MainWindowHandle -ne [IntPtr]::Zero -and $proc.MainWindowTitle) {
-            $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.Id)" -ErrorAction SilentlyContinue).CommandLine
-            if ($cmd -and $cmd.Contains($profile)) { $hwnd = $proc.MainWindowHandle; break }
-        }
+if ($DryRun) {
+    $t = Resolve-Target
+    if ($t) { Write-Host "Monitor elegido: $($t.DeviceName) $($t.Bounds.Width)x$($t.Bounds.Height) en ($($t.Bounds.X),$($t.Bounds.Y))"; Write-Host "Abriria: `"$browser`" $((Get-EdgeArgs $t.Bounds) -join ' ')" }
+    else { Write-Host 'El monitor elegido no esta conectado ahora.' }
+    if ($Install) { Write-Host "Crearia $link con -Supervise -Display $(if ($t) { $t.DeviceName } else { '(el elegido)' })" }
+    return
+}
+
+# Arranque normal desde la consola: dejar un vigilante escondido y salir.
+if (-not $Supervise) {
+    $t = Resolve-Target
+    if ($Install) {
+        if (-not $t) { throw 'Conecta el monitor y vuelve a ejecutar con -Install (el monitor elegido no esta conectado).' }
+        if (-not $PSCommandPath) { throw 'Guarda el script en un archivo y ejecutalo desde ahi para usar -Install.' }
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $copy = Join-Path $dir 'abrir-panel-monitor.ps1'
+        if ((Resolve-Path $PSCommandPath).Path -ne $copy) { Copy-Item $PSCommandPath $copy -Force }
+        $script = $copy
+        $Display = $t.DeviceName
+    } else { $script = $PSCommandPath }
+    if (-not $t) { Write-Host 'El monitor elegido no esta conectado; el vigilante esperara a que lo este.' }
+    $argLine = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" -Supervise -Device $Device -Port $Port" +
+        $(if ($Display) { " -Display `"$Display`"" } elseif ($Monitor -ge 0) { " -Monitor $Monitor" } else { '' })
+    if ($Install) {
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+        $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $lnk.Arguments = $argLine
+        $lnk.WorkingDirectory = $dir
+        $lnk.WindowStyle = 7
+        $lnk.Description = 'Panel de PhoneBox en el monitor'
+        $lnk.Save()
+        Write-Host "Arranque automatico creado: $link"
     }
+    $old = Get-PanelProcesses
+    foreach ($w in $old.Watchers) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList $argLine -WindowStyle Hidden
+    Write-Host "Panel en marcha en $(if ($t) { $t.DeviceName } else { 'el monitor elegido' }). Para cerrarlo: -Stop"
+    return
 }
-if ($hwnd -eq [IntPtr]::Zero) { Write-Host 'La ventana no aparecio a tiempo.'; return }
-# al monitor elegido (pixeles reales), cubriendolo entero
-[void][PbWin]::ShowWindow($hwnd, 9)
-[void][PbWin]::SetWindowPos($hwnd, [IntPtr]::Zero, $target.X, $target.Y, $target.Width, $target.Height, 0x0040)
-if (-not $Windowed) {
-    [void][PbWin]::SetForegroundWindow($hwnd)
-    Start-Sleep -Milliseconds 400
-    [PbWin]::keybd_event(0x7A, 0, 0, [UIntPtr]::Zero)    # F11: pantalla completa
-    [PbWin]::keybd_event(0x7A, 0, 2, [UIntPtr]::Zero)
+
+# ---- Vigilante (escondido) ----
+$mutex = New-Object Threading.Mutex($false, "Local\PhoneBoxPanel-$Device")
+if (-not $mutex.WaitOne(0)) { return }
+New-Item -ItemType Directory -Force $profile | Out-Null
+$lastStart = [datetime]::MinValue
+while ($true) {
+    try {
+        $t = Resolve-Target
+        if ($t) {
+            $b = $t.Bounds
+            $edge = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile) })
+            if ($edge.Count -eq 0) {
+                # el programa tiene que estar escuchando; si no, esperar (y no reintentar mas de una vez cada 10 s)
+                $up = $false
+                try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1', $Port); $c.Close(); $up = $true } catch { }
+                if ($up -and ((Get-Date) - $lastStart).TotalSeconds -gt 10) {
+                    Start-Process -FilePath $browser -ArgumentList (Get-EdgeArgs $b)
+                    $lastStart = Get-Date
+                }
+            } else {
+                $h = [PbWin]::Find([uint32[]]@($edge | ForEach-Object { [uint32]$_.ProcessId }))
+                if ($h -ne [IntPtr]::Zero -and [PbWin]::NeedsPin($h, $b.X, $b.Y, $b.Width, $b.Height)) { [PbWin]::Pin($h, $b.X, $b.Y, $b.Width, $b.Height) }
+            }
+        }
+    } catch { }
+    Start-Sleep -Seconds 3
 }
-Write-Host "Panel abierto en el monitor $Monitor."
