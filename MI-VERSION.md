@@ -38,7 +38,7 @@ No quites la depuración USB: es la vía de salida.
 El instalador (`setup.ps1`) descarga **solo** el último *Release* de este repositorio (no el de Ersin). En PowerShell normal (sin administrador):
 
 ```powershell
-irm https://raw.githubusercontent.com/waltermisas24/phonebox-by-macmuffin/mi-version/setup.ps1 | iex
+irm https://raw.githubusercontent.com/waltermisas24/phonebox-by-macmuffin/master/setup.ps1 | iex
 ```
 
 Instala adb si falta, comprueba el SHA-256, instala el programa en `%LOCALAPPDATA%\PhoneBox\app`, deja el arranque con Windows (pregunta) y, con la tablet por USB y la depuración USB activada, instala la app. La configuración empieza en blanco; para partir de unas páginas de ejemplo (sin claves ni datos personales), en Ajustes › Páginas › *Importar* se elige `extras/mi-version-paginas.json` (se descarga desde este repositorio).
@@ -55,3 +55,9 @@ Instala adb si falta, comprueba el SHA-256, instala el programa en `%LOCALAPPDAT
 ## El panel en un monitor portátil táctil (sin tablet)
 
 `scripts/abrir-panel-monitor.ps1` abre el panel (`http://127.0.0.1:8765/panel/?device=monitor`) en Edge en modo quiosco, a pantalla completa, en el monitor que elijas (`-List` los numera, `-Monitor N` abre, `-Install` lo deja arrancando solo, `-Stop` lo cierra). La ventana no se activa al tocarla (no le quita el foco a un juego), no sale en la barra de tareas y un vigilante escondido la vuelve a abrir si se cierra. Las funciones propias de Android (ahorro de la tablet, quiosco, adb) no aplican. Para que otro PC lo instale todo con Claude: `docs/INSTALAR-CON-CLAUDE.md`.
+
+## Ramas
+
+- `MacMuffin`: la rama de trabajo; todos los cambios de esta versión se suben aquí.
+- `master`: solo para hacer merge. Es la que usan el instalador y los enlaces de descarga. No se trabaja directamente en ella.
+- Cada persona que colabore trabaja en su propia rama (por ejemplo `Quiri`) y se une a `master` con un merge o un pull request.
