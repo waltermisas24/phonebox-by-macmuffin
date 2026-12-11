@@ -975,7 +975,9 @@ W.processes = {
         const pinned = favs.has(g.name);
         e.classList.toggle('pinned', pinned);
         e.querySelector('.p-act.fav').classList.toggle('on', pinned);
-        for (const k of ['rst', 'end']) e.querySelector('.p-act.' + k).disabled = !!g.locked || !canKill;
+        e.querySelector('.p-act.end').disabled = !!g.locked || !canKill;
+        // Explorer is protected from being ended, but the agent can restart it (taskbar fix)
+        e.querySelector('.p-act.rst').disabled = (!!g.locked && g.name.toLowerCase() !== 'explorer') || !canKill;
         e.querySelector('.p-bar i').style.width = ((sort === 'cpu' ? g.cpu : g.memMb) / max) * 100 + '%';
         e.querySelector('.p-nums b').textContent = sort === 'cpu' ? g.cpu.toFixed(1) + '%' : fmtMem(g.memMb);
         e.querySelector('.p-nums small').textContent = sort === 'cpu' ? fmtMem(g.memMb) : g.cpu.toFixed(1) + '%';

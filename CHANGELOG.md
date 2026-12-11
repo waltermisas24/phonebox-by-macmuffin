@@ -4,6 +4,8 @@
 
 ## 0.9.33 — 2026-12-10
 
+- Windows Explorer can be restarted from the Processes page (the usual fix for a frozen taskbar); it still cannot be ended, and the
+  other protected system processes are unchanged.
 - Processes page: each row has three buttons — a star to pin the program to the top (kept on that panel), restart and end
   (both ask for a second tap and are disabled for system processes or when ending processes is turned off).
 - CPU, GPU, VRAM and GPU temperature tiles show a faint logo of the maker (AMD, NVIDIA or Intel), taken from the

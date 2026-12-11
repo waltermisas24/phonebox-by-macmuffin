@@ -358,6 +358,8 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
         return new(false, "restarting a program is only available on Windows");
 #else
         if (string.IsNullOrWhiteSpace(name)) return new(false, "no name given");
+        // Explorer is protected from being ended, but restarting it is the usual fix for a frozen taskbar: Windows brings it back itself.
+        if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return RestartExplorer();
         if (Protected.Contains(name)) return new(false, $"{name} is protected and cannot be restarted");
         var pids = new List<int>();
         foreach (var p in ProcessesNamed(name))
@@ -397,6 +399,36 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
         catch (Exception ex) { return new(false, "ended, but it did not start again: " + ex.Message); }
 #endif
     }
+
+#if WINDOWS
+    /// <summary>
+    /// Restarts the Windows shell (taskbar, desktop, folder windows) of the current user. Windows starts explorer.exe again by
+    /// itself when it ends; only if nothing is back after a few seconds is it started here.
+    /// </summary>
+    private RestartResult RestartExplorer()
+    {
+        var old = new HashSet<int>();
+        foreach (var p in ProcessesNamed("explorer"))
+            using (p)
+            {
+                if (p.Id == 0 || p.Id == _selfPid || !Mine(p)) continue;
+                try { p.Kill(); old.Add(p.Id); } catch { /* already gone or not ours */ }
+            }
+        if (old.Count == 0) return new(false, "process not found");
+        for (var i = 0; i < 60; i++) // up to 6 s for Windows to bring the shell back
+        {
+            Thread.Sleep(100);
+            if (ProcessesNamed("explorer").Any(q => { using (q) return !old.Contains(q.Id) && Mine(q); })) { log.LogInformation("restarted Explorer ({Count} processes ended)", old.Count); return new(true, null); }
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { UseShellExecute = false })?.Dispose();
+            log.LogInformation("restarted Explorer by hand ({Count} processes ended)", old.Count);
+            return new(true, null);
+        }
+        catch (Exception ex) { return new(false, "ended, but it did not start again: " + ex.Message); }
+    }
+#endif
 
     /// <summary>
     /// Every process below <paramref name="root"/>. A child counts only if it started after its parent, so a parent
