@@ -746,6 +746,12 @@ html.beat-3 .sess.busy .st, html.beat-4 .sess.shell .st, html.beat-2 .sess.waiti
 .p-acts { flex: 0 0 auto; display: flex; gap: 2px; margin-inline-start: 2px; }
 .p-act { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
 .p-act svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.p-all { display: none; gap: 10px; white-space: nowrap; }
+.p-all span { display: inline-flex; align-items: baseline; gap: 3px; }
+.p-all small { font-size: 9.5px; color: var(--muted); letter-spacing: .06em; }
+.p-all b { font-size: 12px; font-weight: 600; }
+.p-grid.all .p-nums, .p-grid.all .p-bar { display: none; }
+.p-grid.all .p-all { display: flex; }
 .p-btns { display: flex; gap: 2px; }
 .proc.folded .p-btns, .proc.pinned .p-act.chev { display: none; }
 .p-act.chev svg { transition: transform .15s; }

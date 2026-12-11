@@ -873,8 +873,9 @@ W.processes = {
   create(box, { o }) {
     const canKill = o.allowKill !== false;
     let sort = currentProcessesSort();
+    const SORTS = ['cpu', 'mem', 'gpu', 'all'];
     const sum = h('span', 'p-sum');
-    const seg = h('div', 'seg', h('button', sort === 'cpu' ? 'on' : null, 'CPU'), h('button', sort === 'mem' ? 'on' : null, 'RAM'));
+    const seg = h('div', 'seg', ...SORTS.map((k, i) => h('button', sort === k ? 'on' : null, ['CPU', 'RAM', 'GPU', tp('All')][i])));
     const grid = h('div', 'p-grid', h('div', 'empty', t('w.procsWait')));
     box.style.setProperty('--c', '#f472b6');
     box.append(h('div', 'p-head', h('span', 's-label', t('w.processes')), sum, seg), grid);
@@ -884,7 +885,9 @@ W.processes = {
       if (e) return e;
       e = h('div', 'proc');
       e.innerHTML = '<div class="p-ico"></div><div class="p-info"><div class="p-title"><span class="p-t"></span><span class="p-count"></span><span class="p-lock"></span></div>' +
-        '<div class="p-bar"><i></i></div></div><div class="p-nums"><b></b><small></small></div>';
+        '<div class="p-bar"><i></i></div>' +
+        '<div class="p-all"><span><small>CPU</small><b></b></span><span><small>RAM</small><b></b></span><span><small>GPU</small><b></b></span></div></div>' +
+        '<div class="p-nums"><b></b><small></small></div>';
       fillIcon(e.querySelector('.p-ico'), g);
       e.addEventListener('click', () => { haptic(); openSheet(e._g, canKill); });
       // three buttons per row: pin (star), restart, end. Restart and end ask for a second tap, like the details sheet does.
@@ -964,17 +967,21 @@ W.processes = {
       grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
       const favs = favSet();
       // pinned (starred) programs always come first, each group ordered by the chosen sort
-      const list = [...data.groups].sort((a, b) => (favs.has(b.name) - favs.has(a.name)) || (sort === 'cpu' ? b.cpu - a.cpu || b.memMb - a.memMb : b.memMb - a.memMb)).slice(0, cols * rows);
-      const max = Math.max(0.1, ...list.map((g) => (sort === 'cpu' ? g.cpu : g.memMb)));
+const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : g.cpu);
+      const order = (a, b) => (sort === 'mem' ? b.memMb - a.memMb : sort === 'gpu' ? (b.gpu || 0) - (a.gpu || 0) || b.cpu - a.cpu : b.cpu - a.cpu || (b.gpu || 0) - (a.gpu || 0) || b.memMb - a.memMb);
+      const list = [...data.groups].sort((a, b) => (favs.has(b.name) - favs.has(a.name)) || order(a, b)).slice(0, cols * rows);
+      grid.classList.toggle('all', sort === 'all');
+      const max = Math.max(0.1, ...list.map(metric));
       const pc = D.state?.pc;
       const cpuPct = pc && pc.cpu != null ? Math.round(pc.cpu) : null;
       const ramPct = pc && pc.ramTotalGb ? Math.round((pc.ramUsedGb / pc.ramTotalGb) * 100) : null;
       const ramStr = ramPct != null && pc.ramUsedGb != null && pc.ramTotalGb != null
         ? tpv('Total RAM {pct}% ({used}/{total} GB) · ', { pct: ramPct, used: Math.round(pc.ramUsedGb), total: Math.round(pc.ramTotalGb) })
         : (ramPct != null ? tpv('Total RAM {pct}% · ', { pct: ramPct }) : '');
-      const loadPart = sort === 'cpu'
-        ? (cpuPct != null ? tpv('Total CPU {pct}% · ', { pct: cpuPct }) : '')
-        : ramStr;
+      const gpuUtil = gpuOf(D.state)?.util;
+      const loadPart = sort === 'mem' ? ramStr
+        : sort === 'gpu' ? (gpuUtil != null ? tpv('Total GPU {pct}% · ', { pct: Math.round(gpuUtil) }) : '')
+          : (cpuPct != null ? tpv('Total CPU {pct}% · ', { pct: cpuPct }) : '');
       sum.textContent = box.clientWidth > 380 ? loadPart + t('w.procsSummary', { n: data.total, apps: data.groupCount ?? data.groups.length }) : loadPart + t('w.procsSummaryShort', { n: data.total });
       if (grid.querySelector('.empty')) grid.replaceChildren();
       const keep = new Set(list.map((g) => g.name));
@@ -993,21 +1000,26 @@ W.processes = {
         e.querySelector('.p-act.end').disabled = !!g.locked || !canKill;
         // Explorer is protected from being ended, but the agent can restart it (taskbar fix)
         e.querySelector('.p-act.rst').disabled = (!!g.locked && g.name.toLowerCase() !== 'explorer') || !canKill;
-        e.querySelector('.p-bar i').style.width = ((sort === 'cpu' ? g.cpu : g.memMb) / max) * 100 + '%';
-        e.querySelector('.p-nums b').textContent = sort === 'cpu' ? g.cpu.toFixed(1) + '%' : fmtMem(g.memMb);
-        e.querySelector('.p-nums small').textContent = sort === 'cpu' ? fmtMem(g.memMb) : g.cpu.toFixed(1) + '%';
+        e.querySelector('.p-bar i').style.width = (metric(g) / max) * 100 + '%';
+        const gpuTxt = (g.gpu || 0).toFixed(1) + '%', cpuTxt = g.cpu.toFixed(1) + '%';
+        e.querySelector('.p-nums b').textContent = sort === 'mem' ? fmtMem(g.memMb) : sort === 'gpu' ? gpuTxt : cpuTxt;
+        e.querySelector('.p-nums small').textContent = sort === 'mem' ? cpuTxt : fmtMem(g.memMb);
+        const cells = e.querySelectorAll('.p-all b');
+        cells[0].textContent = cpuTxt;
+        cells[1].textContent = fmtMem(g.memMb);
+        cells[2].textContent = gpuTxt;
         grid.appendChild(e); // keeps the order
       }
     };
     const setSort = (s) => {
-      sort = s === 'mem' ? 'mem' : 'cpu';
-      [...seg.children].forEach((x, i) => x.classList.toggle('on', (i === 0 ? 'cpu' : 'mem') === sort));
+      sort = SORTS.includes(s) ? s : 'cpu';
+      [...seg.children].forEach((x, i) => x.classList.toggle('on', SORTS[i] === sort));
       render();
     };
     registerProcessesSorter(setSort);
     [...seg.children].forEach((b, i) => b.addEventListener('click', () => {
       haptic();
-      setSort(i === 0 ? 'cpu' : 'mem');
+      setSort(SORTS[i]);
     }));
     return { update: render };
   },
