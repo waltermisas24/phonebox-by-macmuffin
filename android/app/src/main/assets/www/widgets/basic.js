@@ -885,10 +885,10 @@ W.processes = {
     const sysLabel = h('label', 'p-sys', sysBox, h('span', null, tp('System')));
     sysLabel.title = tp('Show system processes');
     sysLabel.addEventListener('click', (ev) => ev.stopPropagation());
-    sysBox.addEventListener('change', () => { haptic(); store.set('procHideSystem', !sysBox.checked); frozen = null; render(); });
+    sysBox.addEventListener('change', () => { haptic(); store.set('procHideSystem', !sysBox.checked); slots.clear(); render(); });
     box.append(h('div', 'p-head', h('span', 's-label', t('w.processes')), sum, sysLabel, seg), grid);
     const els = new Map();
-    let frozen = null; // order of the rows while one is unfolded: the list keeps its places until it is folded again
+    const slots = new Map(); // unfolded rows keep the place they had when opened; the rest of the list keeps reordering around them
     const rowEl = (g) => {
       let e = els.get(g.name);
       if (e) return e;
@@ -933,8 +933,7 @@ W.processes = {
         const f = favSet(), n = e._g.name;
         f.has(n) ? f.delete(n) : f.add(n);
         store.set('procFavs', [...f]);
-        openRows.delete(n);
-        frozen = null; // a starred row goes to the top: the order is taken again
+        openRows.delete(n); // a starred row goes to the top
         render();
       });
       arm(rst, async (g) => {
@@ -982,13 +981,15 @@ const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : 
       const order = (a, b) => (sort === 'mem' ? b.memMb - a.memMb : sort === 'gpu' ? (b.gpu || 0) - (a.gpu || 0) || b.cpu - a.cpu : sort === 'net' ? (b.net || 0) - (a.net || 0) || b.cpu - a.cpu : b.cpu - a.cpu || (b.gpu || 0) - (a.gpu || 0) || b.memMb - a.memMb);
       const hideSystem = !sysBox.checked;
       const sorted = data.groups.filter((g) => !(hideSystem && g.locked)).sort((a, b) => (favs.has(b.name) - favs.has(a.name)) || order(a, b));
-      if (!openRows.size) frozen = null;
-      else if (!frozen) frozen = sorted.map((g) => g.name);
-      if (frozen) {
-        const at = (g) => { const i = frozen.indexOf(g.name); return i < 0 ? 1e9 : i; };
-        sorted.sort((a, b) => at(a) - at(b)); // stable: programs that appeared meanwhile keep their normal order at the end
+      for (const n of [...slots.keys()]) if (!openRows.has(n)) slots.delete(n);
+      for (const n of openRows) if (!slots.has(n)) { const i = sorted.findIndex((g) => g.name === n); if (i >= 0) slots.set(n, i); }
+      let ordered = sorted;
+      if (slots.size) {
+        ordered = sorted.filter((g) => !slots.has(g.name));
+        const held = sorted.filter((g) => slots.has(g.name)).sort((a, b) => slots.get(a.name) - slots.get(b.name));
+        for (const g of held) ordered.splice(Math.min(slots.get(g.name), ordered.length), 0, g);
       }
-      const list = sorted.slice(0, cols * rows);
+      const list = ordered.slice(0, cols * rows);
       grid.classList.toggle('all', sort === 'all');
       const max = Math.max(0.1, ...list.map(metric));
       const pc = D.state?.pc;
@@ -1035,7 +1036,7 @@ const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : 
     };
     const setSort = (s) => {
       sort = SORTS.includes(s) ? s : 'cpu';
-      frozen = null;
+      slots.clear();
       [...seg.children].forEach((x, i) => x.classList.toggle('on', SORTS[i] === sort));
       render();
     };
