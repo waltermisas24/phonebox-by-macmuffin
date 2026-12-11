@@ -1009,7 +1009,7 @@ W.processes = {
 const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : sort === 'net' ? g.net || 0 : g.cpu);
       const order = (a, b) => (sort === 'mem' ? b.memMb - a.memMb : sort === 'gpu' ? (b.gpu || 0) - (a.gpu || 0) || b.cpu - a.cpu : sort === 'net' ? (b.net || 0) - (a.net || 0) || b.cpu - a.cpu : b.cpu - a.cpu || (b.gpu || 0) - (a.gpu || 0) || b.memMb - a.memMb);
       const hideSystem = !sysBox.checked;
-      const sorted = data.groups.filter((g) => !(hideSystem && g.locked)).sort((a, b) => (favs.has(b.name) - favs.has(a.name)) || order(a, b));
+      const sorted = data.groups.filter((g) => !(hideSystem && g.locked && !favs.has(g.name))).sort((a, b) => (favs.has(b.name) - favs.has(a.name)) || order(a, b));
       for (const n of [...slots.keys()]) if (!openRows.has(n)) slots.delete(n);
       for (const n of openRows) if (!slots.has(n)) { const i = sorted.findIndex((g) => g.name === n); if (i >= 0) slots.set(n, i); }
       let ordered = sorted;
