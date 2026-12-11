@@ -4,6 +4,8 @@
 
 ## 0.9.33 — 2026-12-10
 
+- Processes page: each row has three buttons — a star to pin the program to the top (kept on that panel), restart and end
+  (both ask for a second tap and are disabled for system processes or when ending processes is turned off).
 - CPU, GPU, VRAM and GPU temperature tiles show a faint logo of the maker (AMD, NVIDIA or Intel), taken from the
   component's name, in the tile's corner. The logos are the Simple Icons vectors (AMD, NVIDIA), embedded in `style.css`.
 - Touch panel on a touch monitor, as a window of its own (`PhoneBoxAgent.exe --panel --display <monitor>`): the panel fills

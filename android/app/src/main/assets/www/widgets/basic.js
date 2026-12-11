@@ -1,4 +1,4 @@
-import { $, API, D, LEVEL_COLOR, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, brandOf, gpuOf, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, ago, api, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, pages, curPage, gotoPageRef } from '../main.js';
+import { $, API, D, LEVEL_COLOR, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, brandOf, gpuOf, loadProcs, postKill, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, ago, api, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, pages, curPage, gotoPageRef } from '../main.js';
 import { W } from '../registry.js';
 import { weekStartDay } from './time.js';
 import { invalidateDeckState } from './controls.js';
@@ -861,6 +861,11 @@ W.github = {
   },
 };
 
+const favSet = () => new Set(store.get('procFavs', []));
+const STAR_SVG = '<svg viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z"/></svg>';
+const RESTART_SVG = '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg>';
+const END_SVG = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
 W.processes = {
   needs: ['procs', 'state'],
   create(box, { o }) {
@@ -880,6 +885,59 @@ W.processes = {
         '<div class="p-bar"><i></i></div></div><div class="p-nums"><b></b><small></small></div>';
       fillIcon(e.querySelector('.p-ico'), g);
       e.addEventListener('click', () => { haptic(); openSheet(e._g, canKill); });
+      // three buttons per row: pin (star), restart, end. Restart and end ask for a second tap, like the details sheet does.
+      const acts = h('div', 'p-acts');
+      const mk = (cls, label, svg) => {
+        const b = h('button', 'p-act ' + cls);
+        b.type = 'button';
+        b.title = label;
+        b.setAttribute('aria-label', label);
+        b.innerHTML = svg;
+        return b;
+      };
+      const fav = mk('fav', tp('Favorite'), STAR_SVG);
+      const rst = mk('rst', tp('Restart'), RESTART_SVG);
+      const end = mk('end', t('panel.end'), END_SVG);
+      const arm = (btn, action) => btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (btn.disabled) return;
+        if (!btn.classList.contains('armed')) {
+          haptic();
+          for (const x of [rst, end]) { x.classList.remove('armed'); clearTimeout(x._t); }
+          btn.classList.add('armed');
+          btn._t = setTimeout(() => btn.classList.remove('armed'), 3500);
+          return;
+        }
+        clearTimeout(btn._t);
+        btn.classList.remove('armed');
+        haptic();
+        action(e._g);
+      });
+      fav.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        haptic();
+        const f = favSet(), n = e._g.name;
+        f.has(n) ? f.delete(n) : f.add(n);
+        store.set('procFavs', [...f]);
+        render();
+      });
+      arm(rst, async (g) => {
+        try {
+          const r = await fetch(`${API}/procs/restart?name=${encodeURIComponent(g.name)}`, { method: 'POST', cache: 'no-store', headers: PANEL_HEADERS });
+          const body = await r.json().catch(() => ({}));
+          r.ok ? toast(t('panel.restarted', { label: g.title }), 'ok') : toast(body.error || t('panel.couldNotRestart'), 'err');
+        } catch (_) { toast(t('panel.pcUnreachable'), 'err'); }
+        setTimeout(loadProcs, 2000);
+      });
+      arm(end, async (g) => {
+        try {
+          const { ok, body } = await postKill('name=' + encodeURIComponent(g.name));
+          ok ? toast(t('panel.endedGroup', { killed: body.killed, title: g.title }) + (body.failed ? t('panel.failedCount', { n: body.failed }) : ''), 'ok') : toast(body.error || t('panel.couldNotEndThem'), 'err');
+        } catch (_) { toast(t('panel.pcUnreachable'), 'err'); }
+        setTimeout(loadProcs, 500);
+      });
+      acts.append(fav, rst, end);
+      e.append(acts);
       els.set(g.name, e);
       return e;
     };
@@ -891,7 +949,9 @@ W.processes = {
       const rows = Math.max(1, Math.floor((box.clientHeight - 46) / 40));
       grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
       grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
-      const list = [...data.groups].sort((a, b) => (sort === 'cpu' ? b.cpu - a.cpu || b.memMb - a.memMb : b.memMb - a.memMb)).slice(0, cols * rows);
+      const favs = favSet();
+      // pinned (starred) programs always come first, each group ordered by the chosen sort
+      const list = [...data.groups].sort((a, b) => (favs.has(b.name) - favs.has(a.name)) || (sort === 'cpu' ? b.cpu - a.cpu || b.memMb - a.memMb : b.memMb - a.memMb)).slice(0, cols * rows);
       const max = Math.max(0.1, ...list.map((g) => (sort === 'cpu' ? g.cpu : g.memMb)));
       const pc = D.state?.pc;
       const cpuPct = pc && pc.cpu != null ? Math.round(pc.cpu) : null;
@@ -912,6 +972,10 @@ W.processes = {
         e.querySelector('.p-t').textContent = g.title;
         e.querySelector('.p-count').textContent = g.count > 1 ? '×' + g.count : '';
         e.querySelector('.p-lock').replaceChildren(...(g.locked ? [emo('🔒')] : []));
+        const pinned = favs.has(g.name);
+        e.classList.toggle('pinned', pinned);
+        e.querySelector('.p-act.fav').classList.toggle('on', pinned);
+        for (const k of ['rst', 'end']) e.querySelector('.p-act.' + k).disabled = !!g.locked || !canKill;
         e.querySelector('.p-bar i').style.width = ((sort === 'cpu' ? g.cpu : g.memMb) / max) * 100 + '%';
         e.querySelector('.p-nums b').textContent = sort === 'cpu' ? g.cpu.toFixed(1) + '%' : fmtMem(g.memMb);
         e.querySelector('.p-nums small').textContent = sort === 'cpu' ? fmtMem(g.memMb) : g.cpu.toFixed(1) + '%';
