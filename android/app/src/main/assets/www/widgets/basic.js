@@ -862,6 +862,8 @@ W.github = {
 };
 
 const favSet = () => new Set(store.get('procFavs', []));
+const openRows = new Set(); // rows whose buttons are unfolded (not kept after a reload)
+const CHEV_SVG = '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>';
 const STAR_SVG = '<svg viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z"/></svg>';
 const RESTART_SVG = '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg>';
 const END_SVG = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
@@ -936,7 +938,18 @@ W.processes = {
         } catch (_) { toast(t('panel.pcUnreachable'), 'err'); }
         setTimeout(loadProcs, 500);
       });
-      acts.append(fav, rst, end);
+      // the three buttons fold behind an arrow, except on starred rows, which always show them
+      const btns = h('div', 'p-btns', fav, rst, end);
+      const chev = mk('chev', tp('Actions'), CHEV_SVG);
+      chev.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        haptic();
+        const n = e._g.name;
+        openRows.has(n) ? openRows.delete(n) : openRows.add(n);
+        for (const x of [rst, end]) { x.classList.remove('armed'); clearTimeout(x._t); }
+        render();
+      });
+      acts.append(btns, chev);
       e.append(acts);
       els.set(g.name, e);
       return e;
@@ -974,6 +987,8 @@ W.processes = {
         e.querySelector('.p-lock').replaceChildren(...(g.locked ? [emo('🔒')] : []));
         const pinned = favs.has(g.name);
         e.classList.toggle('pinned', pinned);
+        e.classList.toggle('folded', !pinned && !openRows.has(g.name));
+        e.classList.toggle('open', !pinned && openRows.has(g.name));
         e.querySelector('.p-act.fav').classList.toggle('on', pinned);
         e.querySelector('.p-act.end').disabled = !!g.locked || !canKill;
         // Explorer is protected from being ended, but the agent can restart it (taskbar fix)
