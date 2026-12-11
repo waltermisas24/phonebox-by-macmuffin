@@ -29,6 +29,8 @@
     <PackageReference Include="NAudio" Version="3.3.0" />
     <!-- the touch panel window (panel mode): the panel in its own window, touch handed to it directly -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <!-- network use per program (Processes page, Network tab): an ETW kernel session, which Windows only allows to administrators -->
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.1.21" />
   </ItemGroup>
 
   <PropertyGroup Condition="!$(TargetFramework.Contains('-windows'))">

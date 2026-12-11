@@ -1241,7 +1241,7 @@ app.MapGet("/api/proxy", (string? url, CancellationToken ct) => WidgetFeedProxy.
 app.MapGet("/api/procs", (ProcessMonitor procs, int? top) =>
 {
     var all = procs.Snapshot();
-    return Results.Json(new { total = all.Sum(g => g.Count), groupCount = all.Count, groups = all.Take(Math.Clamp(top ?? 40, 1, 200)) });
+    return Results.Json(new { total = all.Sum(g => g.Count), groupCount = all.Count, netAvailable = procs.NetAvailable, groups = all.Take(Math.Clamp(top ?? 40, 1, 200)) });
 });
 
 app.MapGet("/api/procs/icon", (string name, ProcessMonitor procs) =>

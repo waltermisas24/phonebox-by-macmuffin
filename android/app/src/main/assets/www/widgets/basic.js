@@ -1,4 +1,4 @@
-import { $, API, D, LEVEL_COLOR, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, brandOf, gpuOf, loadProcs, postKill, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, ago, api, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, pages, curPage, gotoPageRef } from '../main.js';
+import { $, API, D, LEVEL_COLOR, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, brandOf, gpuOf, loadProcs, rateStr, postKill, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, ago, api, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, pages, curPage, gotoPageRef } from '../main.js';
 import { W } from '../registry.js';
 import { weekStartDay } from './time.js';
 import { invalidateDeckState } from './controls.js';
@@ -873,9 +873,9 @@ W.processes = {
   create(box, { o }) {
     const canKill = o.allowKill !== false;
     let sort = currentProcessesSort();
-    const SORTS = ['cpu', 'mem', 'gpu', 'all'];
+    const SORTS = ['cpu', 'mem', 'gpu', 'net', 'all'];
     const sum = h('span', 'p-sum');
-    const seg = h('div', 'seg', ...SORTS.map((k, i) => h('button', sort === k ? 'on' : null, ['CPU', 'RAM', 'GPU', tp('All')][i])));
+    const seg = h('div', 'seg', ...SORTS.map((k, i) => h('button', sort === k ? 'on' : null, ['CPU', 'RAM', 'GPU', tp('NET'), tp('All')][i])));
     const grid = h('div', 'p-grid', h('div', 'empty', t('w.procsWait')));
     box.style.setProperty('--c', '#f472b6');
     box.append(h('div', 'p-head', h('span', 's-label', t('w.processes')), sum, seg), grid);
@@ -886,7 +886,7 @@ W.processes = {
       e = h('div', 'proc');
       e.innerHTML = '<div class="p-ico"></div><div class="p-info"><div class="p-title"><span class="p-t"></span><span class="p-count"></span><span class="p-lock"></span></div>' +
         '<div class="p-bar"><i></i></div>' +
-        '<div class="p-all"><span><small>CPU</small><b></b></span><span><small>RAM</small><b></b></span><span><small>GPU</small><b></b></span></div></div>' +
+        '<div class="p-all"><span><small>CPU</small><b></b></span><span><small>RAM</small><b></b></span><span><small>GPU</small><b></b></span><span><small>NET</small><b></b></span></div></div>' +
         '<div class="p-nums"><b></b><small></small></div>';
       fillIcon(e.querySelector('.p-ico'), g);
       e.addEventListener('click', () => { haptic(); openSheet(e._g, canKill); });
@@ -967,8 +967,8 @@ W.processes = {
       grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
       const favs = favSet();
       // pinned (starred) programs always come first, each group ordered by the chosen sort
-const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : g.cpu);
-      const order = (a, b) => (sort === 'mem' ? b.memMb - a.memMb : sort === 'gpu' ? (b.gpu || 0) - (a.gpu || 0) || b.cpu - a.cpu : b.cpu - a.cpu || (b.gpu || 0) - (a.gpu || 0) || b.memMb - a.memMb);
+const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : sort === 'net' ? g.net || 0 : g.cpu);
+      const order = (a, b) => (sort === 'mem' ? b.memMb - a.memMb : sort === 'gpu' ? (b.gpu || 0) - (a.gpu || 0) || b.cpu - a.cpu : sort === 'net' ? (b.net || 0) - (a.net || 0) || b.cpu - a.cpu : b.cpu - a.cpu || (b.gpu || 0) - (a.gpu || 0) || b.memMb - a.memMb);
       const list = [...data.groups].sort((a, b) => (favs.has(b.name) - favs.has(a.name)) || order(a, b)).slice(0, cols * rows);
       grid.classList.toggle('all', sort === 'all');
       const max = Math.max(0.1, ...list.map(metric));
@@ -981,6 +981,7 @@ const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : 
       const gpuUtil = gpuOf(D.state)?.util;
       const loadPart = sort === 'mem' ? ramStr
         : sort === 'gpu' ? (gpuUtil != null ? tpv('Total GPU {pct}% · ', { pct: Math.round(gpuUtil) }) : '')
+          : sort === 'net' ? (data.netAvailable === false ? tp('Network per program needs PhoneBox to run as administrator · ') : tpv('Total network {rate} · ', { rate: rateStr((D.state?.pc?.netDownBps || 0) + (D.state?.pc?.netUpBps || 0)) }))
           : (cpuPct != null ? tpv('Total CPU {pct}% · ', { pct: cpuPct }) : '');
       sum.textContent = box.clientWidth > 380 ? loadPart + t('w.procsSummary', { n: data.total, apps: data.groupCount ?? data.groups.length }) : loadPart + t('w.procsSummaryShort', { n: data.total });
       if (grid.querySelector('.empty')) grid.replaceChildren();
@@ -1002,12 +1003,14 @@ const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : 
         e.querySelector('.p-act.rst').disabled = (!!g.locked && g.name.toLowerCase() !== 'explorer') || !canKill;
         e.querySelector('.p-bar i').style.width = (metric(g) / max) * 100 + '%';
         const gpuTxt = (g.gpu || 0).toFixed(1) + '%', cpuTxt = g.cpu.toFixed(1) + '%';
-        e.querySelector('.p-nums b').textContent = sort === 'mem' ? fmtMem(g.memMb) : sort === 'gpu' ? gpuTxt : cpuTxt;
+        const netTxt = data.netAvailable === false ? '—' : rateStr(g.net || 0);
+        e.querySelector('.p-nums b').textContent = sort === 'mem' ? fmtMem(g.memMb) : sort === 'gpu' ? gpuTxt : sort === 'net' ? netTxt : cpuTxt;
         e.querySelector('.p-nums small').textContent = sort === 'mem' ? cpuTxt : fmtMem(g.memMb);
         const cells = e.querySelectorAll('.p-all b');
         cells[0].textContent = cpuTxt;
         cells[1].textContent = fmtMem(g.memMb);
         cells[2].textContent = gpuTxt;
+        cells[3].textContent = netTxt;
         grid.appendChild(e); // keeps the order
       }
     };

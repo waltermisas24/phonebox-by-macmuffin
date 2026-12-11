@@ -9,7 +9,8 @@ using System.Text;
 namespace PhoneBox.Agent;
 
 /// <param name="Gpu">GPU use in percent (Windows only; 0 elsewhere or without a GPU).</param>
-public sealed record ProcGroup(string Name, string Title, int Count, double Cpu, double MemMb, bool Locked, bool HasIcon, double Gpu = 0);
+/// <param name="Net">Network traffic in bytes per second (Windows only, and only when the agent runs as administrator).</param>
+public sealed record ProcGroup(string Name, string Title, int Count, double Cpu, double MemMb, bool Locked, bool HasIcon, double Gpu = 0, double Net = 0);
 
 /// <param name="Session">Claude Code session name when the instance is a Claude Code session.</param>
 /// <param name="Window">Main window title, if any.</param>
@@ -33,6 +34,7 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
     private static readonly HashSet<string> Protected = UnixProc.Protected;
 #else
     private readonly ProcessGpu _gpu = new();
+    private readonly ProcessNet _net = new();
     private static readonly HashSet<string> Protected = new(StringComparer.OrdinalIgnoreCase)
     {
         "System", "Idle", "Registry", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso",
@@ -56,6 +58,14 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
     private long _lastTs;
     private volatile IReadOnlyList<ProcGroup> _groups = [];
     private long _lastRequest;
+
+    /// <summary>Whether the per-program network figures are being measured (needs administrator rights on Windows).</summary>
+    public bool NetAvailable =>
+#if WINDOWS
+        _net.Available;
+#else
+        false;
+#endif
 
     public IReadOnlyList<ProcGroup> Snapshot()
     {
@@ -107,8 +117,11 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
         // Pid is nullable: on macOS kernel_task is PID 0, so 0 cannot mean "unset".
         var acc = new Dictionary<string, (int Count, double Cpu, long Mem, bool Locked, int? Pid)>(StringComparer.OrdinalIgnoreCase);
         var gpuAcc = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var netAcc = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
 #if WINDOWS
         var gpuByPid = _gpu.Sample();
+        _net.Start();
+        var netBytes = _net.Drain();
 #endif
 
         foreach (var p in Process.GetProcesses())
@@ -150,6 +163,7 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
                     acc[name] = (a.Count + 1, a.Cpu + cpu, a.Mem + mem, a.Locked || locked, a.Pid ?? p.Id);
 #if WINDOWS
                     if (gpuByPid.TryGetValue(p.Id, out var g)) gpuAcc[name] = gpuAcc.GetValueOrDefault(name) + g;
+                    if (elapsed > 0 && netBytes.TryGetValue(p.Id, out var nb)) netAcc[name] = netAcc.GetValueOrDefault(name) + nb / elapsed;
 #endif
                 }
                 catch { }
@@ -167,7 +181,7 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
                     if (meta.Path is not null) _meta[kv.Key] = meta;
                 }
                 return new ProcGroup(kv.Key, meta.Title, kv.Value.Count, Math.Round(kv.Value.Cpu, 1),
-                    Math.Round(kv.Value.Mem / 1048576.0), kv.Value.Locked, meta.Path is not null, Math.Round(Math.Min(100, gpuAcc.GetValueOrDefault(kv.Key)), 1));
+                    Math.Round(kv.Value.Mem / 1048576.0), kv.Value.Locked, meta.Path is not null, Math.Round(Math.Min(100, gpuAcc.GetValueOrDefault(kv.Key)), 1), Math.Round(netAcc.GetValueOrDefault(kv.Key)));
             })
             .OrderByDescending(g => g.Cpu)
             .ThenByDescending(g => g.MemMb)

@@ -2028,7 +2028,7 @@ export function hasProcessesPage() {
 }
 
 export function gotoProcesses(sortTarget = 'cpu') {
-  procsSort = ['mem', 'gpu', 'all'].includes(sortTarget) ? sortTarget : 'cpu';
+  procsSort = ['mem', 'gpu', 'net', 'all'].includes(sortTarget) ? sortTarget : 'cpu';
   let idx = resolvePage('procs');
   if (idx < 0) idx = resolvePage('processes');
   if (idx < 0) idx = pages.findIndex((p) => (p.widgets || []).some((w) => w.type === 'processes'));
