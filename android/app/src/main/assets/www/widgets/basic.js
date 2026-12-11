@@ -112,13 +112,14 @@ W.media = {
     box.innerHTML = mediaHtml();
     const q = (s) => box.querySelector(s);
     const img = q('.art'), vol = q('.volr');
+    const volBox = q('.vol'), appRow = q('.v-app'), appVol = q('.volr-app');
     const sourceIcon = q('.m-source-icon');
     const sourceIcons = {
       YouTube: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="4" width="22" height="16" rx="5" fill="#ff0033"/><path d="m10 8 6 4-6 4z" fill="#fff"/></svg>',
       'YouTube Music': '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#ff0033"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="#fff" stroke-width="1.4"/><path d="m10 8.5 5.5 3.5-5.5 3.5z" fill="#fff"/></svg>',
       'Internet Radio': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.2 6.8 18.5 2a1 1 0 0 1 .7 1.9L10.8 7H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h2.2zm1.8 5.2a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm6 1.5v1.8h4v-1.8h-4zm0 3.2v1.8h4v-1.8h-4z" fill="#38bdf8"/></svg>',
     };
-    let artId = -1, volTimer = 0, volumeRelease = 0;
+    let artId = -1, volTimer = 0, volumeRelease = 0, appTimer = 0, appRelease = 0, appDragging = false;
     img.addEventListener('load', () => { img.classList.add('on'); setArtColor(averageColor(img)); });
     img.addEventListener('error', () => img.classList.remove('on'));
     box.querySelectorAll('[data-media]').forEach((btn) => btn.addEventListener('click', async () => {
@@ -201,7 +202,7 @@ W.media = {
       clearTimeout(seekTimer);
       seekTimer = setTimeout(() => endScrub(true), 350); // a run of key presses seeks once
     });
-    const paintVol = (v) => { vol.style.setProperty('--p', v + '%'); q('.vol-val').textContent = v; };
+    const paintVol = (v) => { vol.style.setProperty('--p', v + '%'); q('.v-pc .vol-val').textContent = v; };
     const cancelVolumeDrag = () => {
       clearTimeout(volTimer);
       clearTimeout(volumeRelease);
@@ -223,6 +224,22 @@ W.media = {
       volumeRelease = setTimeout(() => setVolDragging(vol, false), 600);
     });
     vol.addEventListener('pointercancel', cancelVolumeDrag);
+    // the program that plays the song (Opera GX, Spotify...): its own level, apart from the computer's master volume
+    const paintApp = (v) => { appVol.style.setProperty('--p', v + '%'); q('.vol-val-app').textContent = v; };
+    appVol.addEventListener('input', () => {
+      clearTimeout(appRelease);
+      appDragging = true;
+      paintApp(appVol.value);
+      clearTimeout(appTimer);
+      const level = appVol.value;
+      appTimer = setTimeout(() => api('/volume?scope=app&level=' + level, 'POST').catch(() => {}), 120);
+    });
+    appVol.addEventListener('change', () => { clearTimeout(appRelease); appRelease = setTimeout(() => { appDragging = false; }, 600); });
+    appVol.addEventListener('pointercancel', () => { clearTimeout(appTimer); clearTimeout(appRelease); appDragging = false; });
+    q('.mute-app').addEventListener('click', async () => {
+      haptic();
+      try { const a = await api('/volume?scope=app&op=mute', 'POST'); D.state.appAudio = a; emit('state'); } catch (_) {}
+    });
     q('.mute').addEventListener('click', async () => {
       haptic();
       if (media?.phone) { phoneMute(); setTimeout(() => emit('state'), 150); return; } // the phone's own media volume
@@ -254,7 +271,15 @@ W.media = {
         box.classList.toggle('muted-on', !!a?.muted);
         if (a) {
           if (!volDragging) { vol.value = a.volume; paintVol(a.volume); }
-        } else q('.vol-val').textContent = 'n/a';
+        } else q('.v-pc .vol-val').textContent = 'n/a';
+        const ap = m && !m.phone ? D.state?.appAudio : null; // the phone's song has one volume only
+        volBox.classList.toggle('dual', !!ap);
+        appRow.hidden = !ap;
+        if (ap) {
+          q('.v-app-name').textContent = ap.name;
+          appRow.classList.toggle('m', !!ap.muted);
+          if (!appDragging) { appVol.value = ap.volume; paintApp(ap.volume); }
+        }
         box.classList.toggle('idle', !m);
         box.classList.toggle('phone-song', !!m?.phone); // its own song needs no computer: the offline message stays off it
         q('.m-swap').hidden = !swapOn; // while the phone has a song, also when the computer shows nothing

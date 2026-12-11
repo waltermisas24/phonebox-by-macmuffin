@@ -669,10 +669,20 @@ app.MapPost("/api/refresh", (bool? reload, PushStore push) =>
 });
 
 // ---------------------------------------------------------------- phone panel API
+static object? AppAudioOf(MediaSnapshot? m)
+{
+#if WINDOWS
+    return AppVolume.Read(m?.SourceId);
+#else
+    return null;
+#endif
+}
+
 object State(IServiceProvider sp, long? ev, bool includeAndroid = true)
 {
     var upd = sp.GetRequiredService<UpdateService>();
     var push = sp.GetRequiredService<PushStore>();
+    var shownMedia = sp.GetRequiredService<ControlDeck>().EffectiveMedia(sp.GetRequiredService<MediaMonitor>().Peek());
     return new
     {
         update = upd.Status(includeAndroid) is { } u && (u.AppUpdate || u.AgentUpdate) ? new { latest = u.Latest, app = u.AppUpdate, agent = u.AgentUpdate } : null,
@@ -685,8 +695,9 @@ object State(IServiceProvider sp, long? ev, bool includeAndroid = true)
         events = ev is { } since ? push.Since(since) : [],
         pc = sp.GetRequiredService<SystemMonitor>().Snapshot(),
         // the last reading only: a widget that shows the media asks for fresh ones through GET /api/media (#523)
-        media = sp.GetRequiredService<ControlDeck>().EffectiveMedia(sp.GetRequiredService<MediaMonitor>().Peek()),
+        media = shownMedia,
         audio = sp.GetRequiredService<AudioControl>().Snapshot(),
+        appAudio = AppAudioOf(shownMedia), // the volume of the program playing the song, apart from the master volume
         ping = sp.GetRequiredService<PingMonitor>().Snapshot(),
         rules = sp.GetRequiredService<RuleEngine>().Active(),
         rulesPaused = sp.GetRequiredService<RuleEngine>().PausedUntil(),
@@ -1218,8 +1229,17 @@ app.MapPost("/api/media/{action}", async (string action, long? ms, MediaMonitor 
     return outcome.Ok ? Results.Json(new { ok = true, media = outcome.Media }) : Results.BadRequest();
 });
 
-app.MapPost("/api/volume", (int? level, string? op, AudioControl audio) =>
+app.MapPost("/api/volume", (int? level, string? op, string? scope, AudioControl audio, MediaMonitor media, ControlDeck deck) =>
 {
+#if WINDOWS
+    if (scope == "app") // the program that plays the song, not the whole computer
+    {
+        var id = deck.EffectiveMedia(media.Peek())?.SourceId;
+        var set = AppVolume.Set(id, level, op == "mute");
+        if (set) StateSignal.Poke();
+        return set ? Results.Json(AppVolume.Read(id)) : Results.BadRequest();
+    }
+#endif
     var ok = op switch
     {
         "mute" => audio.ToggleMute(),

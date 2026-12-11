@@ -12,6 +12,8 @@
 - Processes page: an unfolded row keeps its place while the rest of the list keeps reordering (it no longer jumps with every
   measurement), and a checkbox
   at the top shows or hides system processes (the locked ones).
+- Player: the source reads "Opera GX" (and Opera, Brave, Vivaldi) instead of the raw app id, and the volume area has two
+  sliders: the program playing the song (its own entry in Windows' volume mixer, with its own mute) and the PC's master volume.
 - Processes page: the unfolded row glows and is underlined; the summary at the top shows CPU, RAM and GPU load.
 - CPU and GPU tiles show the model name under the maker's logo. `scripts/arrancar-lhm-como-administrador.ps1` keeps
   LibreHardwareMonitor running as administrator at logon, which is what gives PhoneBox the CPU temperature.
