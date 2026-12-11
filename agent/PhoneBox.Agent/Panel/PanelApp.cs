@@ -125,6 +125,7 @@ internal sealed class PanelForm : Form
     DateTime _lastTouch = DateTime.MinValue;
     bool _boosted;
     readonly System.Windows.Forms.Timer _tick = new() { Interval = 500 };
+    readonly PipWindows _pip = new(); // picture-in-picture videos stay above the panel on the touch monitor
     CoreWebView2Environment? _env;
     CoreWebView2CompositionController? _cc;
     IDCompositionDevice? _dcomp;
@@ -257,6 +258,7 @@ internal sealed class PanelForm : Form
             Fit();
         }
         else SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x10 | 0x2 | 0x1); // keep on top
+        try { _pip.Keep(b); } catch { /* a window vanishing mid-way: the next tick tries again */ }
         if (DateTime.UtcNow >= _retryAt && _cc is not null) { _retryAt = DateTime.MaxValue; _cc.CoreWebView2.Reload(); }
         if (!_allowMouse) KeepMouseOut(t);
         var want = _boostMode == "high" || (_boostMode == "touch" && (DateTime.UtcNow - _lastTouch).TotalSeconds < 4);

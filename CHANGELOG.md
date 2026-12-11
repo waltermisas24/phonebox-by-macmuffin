@@ -12,6 +12,8 @@
 - Processes page: an unfolded row keeps its place while the rest of the list keeps reordering (it no longer jumps with every
   measurement), and a checkbox
   at the top shows or hides system processes (the locked ones).
+- Native panel: a picture-in-picture video (Opera, Chrome, Edge, Firefox) moves to the touch monitor when it opens and stays above the
+  panel, instead of being covered by it.
 - Player: the source reads "Opera GX" (and Opera, Brave, Vivaldi) instead of the raw app id, and the volume area has two
   sliders: the program playing the song (its own entry in Windows' volume mixer, with its own mute) and the PC's master volume.
 - Processes page: the unfolded row glows and is underlined; the summary at the top shows CPU, RAM and GPU load.
