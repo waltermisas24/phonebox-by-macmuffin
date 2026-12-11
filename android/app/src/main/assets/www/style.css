@@ -752,6 +752,8 @@ html.beat-3 .sess.busy .st, html.beat-4 .sess.shell .st, html.beat-2 .sess.waiti
 .p-all b { font-size: 12px; font-weight: 600; }
 .p-grid.all .p-nums, .p-grid.all .p-bar { display: none; }
 .p-grid.all .p-all { display: flex; }
+.p-sys { display: inline-flex; align-items: center; gap: 5px; margin-inline-start: auto; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.p-sys input { width: 16px; height: 16px; margin: 0; accent-color: #f472b6; }
 .p-btns { display: flex; gap: 2px; }
 .proc.folded .p-btns, .proc.pinned .p-act.chev { display: none; }
 .p-act.chev svg { transition: transform .15s; }

@@ -4845,6 +4845,7 @@ window.PhoneBoxLocaleData = Object.assign(window.PhoneBoxLocaleData || {}, {
       "Total RAM {pct}% · ": "RAM total {pct}% · ",
       "Total GPU {pct}% · ": "GPU total {pct}% · ",
       "NET": "RED",
+      "Show system processes": "Mostrar procesos del sistema",
       "Total network {rate} · ": "Red total {rate} · ",
       "Network per program needs PhoneBox to run as administrator · ": "La red por programa necesita ejecutar PhoneBox como administrador · ",
       "All": "Todo",

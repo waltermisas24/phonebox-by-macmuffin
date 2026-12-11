@@ -878,8 +878,17 @@ W.processes = {
     const seg = h('div', 'seg', ...SORTS.map((k, i) => h('button', sort === k ? 'on' : null, ['CPU', 'RAM', 'GPU', tp('NET'), tp('All')][i])));
     const grid = h('div', 'p-grid', h('div', 'empty', t('w.procsWait')));
     box.style.setProperty('--c', '#f472b6');
-    box.append(h('div', 'p-head', h('span', 's-label', t('w.processes')), sum, seg), grid);
+    // checkbox to show or hide system processes (the locked ones: Windows itself, other users, this agent); kept on this panel
+    const sysBox = h('input');
+    sysBox.type = 'checkbox';
+    sysBox.checked = !store.get('procHideSystem', false);
+    const sysLabel = h('label', 'p-sys', sysBox, h('span', null, tp('System')));
+    sysLabel.title = tp('Show system processes');
+    sysLabel.addEventListener('click', (ev) => ev.stopPropagation());
+    sysBox.addEventListener('change', () => { haptic(); store.set('procHideSystem', !sysBox.checked); frozen = null; render(); });
+    box.append(h('div', 'p-head', h('span', 's-label', t('w.processes')), sum, sysLabel, seg), grid);
     const els = new Map();
+    let frozen = null; // order of the rows while one is unfolded: the list keeps its places until it is folded again
     const rowEl = (g) => {
       let e = els.get(g.name);
       if (e) return e;
@@ -924,6 +933,8 @@ W.processes = {
         const f = favSet(), n = e._g.name;
         f.has(n) ? f.delete(n) : f.add(n);
         store.set('procFavs', [...f]);
+        openRows.delete(n);
+        frozen = null; // a starred row goes to the top: the order is taken again
         render();
       });
       arm(rst, async (g) => {
@@ -969,7 +980,15 @@ W.processes = {
       // pinned (starred) programs always come first, each group ordered by the chosen sort
 const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : sort === 'net' ? g.net || 0 : g.cpu);
       const order = (a, b) => (sort === 'mem' ? b.memMb - a.memMb : sort === 'gpu' ? (b.gpu || 0) - (a.gpu || 0) || b.cpu - a.cpu : sort === 'net' ? (b.net || 0) - (a.net || 0) || b.cpu - a.cpu : b.cpu - a.cpu || (b.gpu || 0) - (a.gpu || 0) || b.memMb - a.memMb);
-      const list = [...data.groups].sort((a, b) => (favs.has(b.name) - favs.has(a.name)) || order(a, b)).slice(0, cols * rows);
+      const hideSystem = !sysBox.checked;
+      const sorted = data.groups.filter((g) => !(hideSystem && g.locked)).sort((a, b) => (favs.has(b.name) - favs.has(a.name)) || order(a, b));
+      if (!openRows.size) frozen = null;
+      else if (!frozen) frozen = sorted.map((g) => g.name);
+      if (frozen) {
+        const at = (g) => { const i = frozen.indexOf(g.name); return i < 0 ? 1e9 : i; };
+        sorted.sort((a, b) => at(a) - at(b)); // stable: programs that appeared meanwhile keep their normal order at the end
+      }
+      const list = sorted.slice(0, cols * rows);
       grid.classList.toggle('all', sort === 'all');
       const max = Math.max(0.1, ...list.map(metric));
       const pc = D.state?.pc;
@@ -1016,6 +1035,7 @@ const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : 
     };
     const setSort = (s) => {
       sort = SORTS.includes(s) ? s : 'cpu';
+      frozen = null;
       [...seg.children].forEach((x, i) => x.classList.toggle('on', SORTS[i] === sort));
       render();
     };

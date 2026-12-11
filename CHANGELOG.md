@@ -9,6 +9,8 @@
 - Processes page: new Network tab (and a Network column in All), measured per program from a Windows kernel trace. Windows only
   allows that to administrators, so the tab says so until the agent runs as administrator;
   `scripts/arrancar-como-administrador.ps1` sets that up (a scheduled task at logon, one Windows confirmation).
+- Processes page: the list keeps its order while a row is unfolded (it no longer jumps with every measurement), and a checkbox
+  at the top shows or hides system processes (the locked ones).
 - Windows Explorer can be restarted from the Processes page (the usual fix for a frozen taskbar); it still cannot be ended, and the
   other protected system processes are unchanged.
 - Processes page: each row has three buttons — a star to pin the program to the top (kept on that panel), restart and end
