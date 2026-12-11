@@ -317,16 +317,20 @@ W.stat = {
     const lbl = h('div', 't-label', tp(m.label));
     const val = h('b', null, '—'), unit = h('small'), sub = h('div', 't-sub', ' ');
     // the maker's logo, faint, in the corner: the CPU's for the CPU tile, the graphics card's for GPU, VRAM and temperatures
-    const brand = h('span', 't-brand');
-    brand.setAttribute('aria-hidden', 'true');
+    const brand = h('span', 't-brand'), model = h('span', 't-model');
+    const ident = h('div', 't-id', brand, model); // the maker's logo with the model name under it, top right
+    ident.setAttribute('aria-hidden', 'true');
     const brandName = (s) => (o.metric === 'cpu' ? s.pc?.cpuName : ['gpu', 'vram', 'gputemp', 'hotspot'].includes(o.metric) ? gpuOf(s)?.name : '');
-    box.append(canvas, brand, lbl, h('div', 't-val', val, unit), sub);
+    box.append(canvas, ident, lbl, h('div', 't-val', val, unit), sub);
     if (o.metric === 'cpu' || o.metric === 'ram') bindProcessLink(box, o.metric === 'cpu' ? 'cpu' : 'mem');
     return {
       update() {
         const s = D.state;
         if (!s) return;
-        brand.dataset.brand = brandOf(brandName(s));
+        const nm = brandName(s);
+        brand.dataset.brand = brandOf(nm);
+        // "AMD Ryzen 7 5800X 8-Core Processor" -> "Ryzen 7 5800X"; "NVIDIA GeForce RTX 3070 Ti" -> "GeForce RTX 3070 Ti"
+        model.textContent = nm ? shortGpu(nm).replace(/^(AMD|Intel\(R\)|Intel)\s+/i, '').replace(/\s+\d+-Core.*$/i, '').replace(/\s+(Processor|CPU)$/i, '').replace(/\s+@.*$/, '').trim() : '';
         const [v, u] = metricText(m, s);
         const pctVal = m.pct?.(s);
         // memory: the big number is the share in use; the used / total GB stay in the line below
@@ -995,15 +999,11 @@ const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : 
       const pc = D.state?.pc;
       const cpuPct = pc && pc.cpu != null ? Math.round(pc.cpu) : null;
       const ramPct = pc && pc.ramTotalGb ? Math.round((pc.ramUsedGb / pc.ramTotalGb) * 100) : null;
-      const ramStr = ramPct != null && pc.ramUsedGb != null && pc.ramTotalGb != null
-        ? tpv('Total RAM {pct}% ({used}/{total} GB) · ', { pct: ramPct, used: Math.round(pc.ramUsedGb), total: Math.round(pc.ramTotalGb) })
-        : (ramPct != null ? tpv('Total RAM {pct}% · ', { pct: ramPct }) : '');
       const gpuUtil = gpuOf(D.state)?.util;
-      const loadPart = sort === 'mem' ? ramStr
-        : sort === 'gpu' ? (gpuUtil != null ? tpv('Total GPU {pct}% · ', { pct: Math.round(gpuUtil) }) : '')
-          : sort === 'net' ? (data.netAvailable === false ? tp('Network per program needs PhoneBox to run as administrator · ') : tpv('Total network {rate} · ', { rate: rateStr((D.state?.pc?.netDownBps || 0) + (D.state?.pc?.netUpBps || 0)) }))
-          : (cpuPct != null ? tpv('Total CPU {pct}% · ', { pct: cpuPct }) : '');
-      sum.textContent = box.clientWidth > 380 ? loadPart + t('w.procsSummary', { n: data.total, apps: data.groupCount ?? data.groups.length }) : loadPart + t('w.procsSummaryShort', { n: data.total });
+      // the whole computer's load: CPU, RAM and GPU, whatever tab is chosen
+      const parts = [cpuPct != null ? `CPU ${cpuPct}%` : null, ramPct != null ? `RAM ${ramPct}%` : null, gpuUtil != null ? `GPU ${Math.round(gpuUtil)}%` : null].filter(Boolean);
+      if (sort === 'net' && data.netAvailable === false) parts.push(tp('Network per program needs PhoneBox to run as administrator'));
+      sum.textContent = parts.join(' · ');
       if (grid.querySelector('.empty')) grid.replaceChildren();
       const keep = new Set(list.map((g) => g.name));
       for (const [n, e] of els) if (!keep.has(n)) { e.remove(); els.delete(n); }

@@ -12,6 +12,9 @@
 - Processes page: an unfolded row keeps its place while the rest of the list keeps reordering (it no longer jumps with every
   measurement), and a checkbox
   at the top shows or hides system processes (the locked ones).
+- Processes page: the unfolded row glows and is underlined; the summary at the top shows CPU, RAM and GPU load.
+- CPU and GPU tiles show the model name under the maker's logo. `scripts/arrancar-lhm-como-administrador.ps1` keeps
+  LibreHardwareMonitor running as administrator at logon, which is what gives PhoneBox the CPU temperature.
 - Windows Explorer can be restarted from the Processes page (the usual fix for a frozen taskbar); it still cannot be ended, and the
   other protected system processes are unchanged.
 - Processes page: each row has three buttons — a star to pin the program to the top (kept on that panel), restart and end
