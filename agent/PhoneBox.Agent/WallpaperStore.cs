@@ -153,7 +153,8 @@ public sealed class WallpaperStore(string? dir = null)
     public const int Kept = 5;
     private string HistoryDir => Path.Combine(_dir, "wallpapers");
 
-    public sealed record Saved(string Id, long Size, bool Active);
+    /// <summary><paramref name="Tag"/> names the picture itself: it stays the same when the file is saved again.</summary>
+    public sealed record Saved(string Id, long Size, bool Active, string Tag);
 
     private List<string> HistoryFiles() => Directory.Exists(HistoryDir)
         ? Directory.GetFiles(HistoryDir).Where(f => ExtensionByContentType.ContainsValue(Path.GetExtension(f)))
@@ -200,7 +201,18 @@ public sealed class WallpaperStore(string? dir = null)
             KeepCurrentLocked();
             var active = Revision() is { } rev ? "_" + rev.ToString("x16") : null;
             return HistoryFiles().Select(f => new Saved(Path.GetFileName(f), new FileInfo(f).Length,
-                active is not null && Path.GetFileNameWithoutExtension(f).EndsWith(active))).ToList();
+                active is not null && Path.GetFileNameWithoutExtension(f).EndsWith(active),
+                Path.GetFileNameWithoutExtension(f).Split('_')[^1])).ToList();
+        }
+    }
+
+    /// <summary>A kept picture asked for by what it is, for the panel taking turns between them.</summary>
+    public (byte[] Bytes, string ContentType)? ReadTagged(string tag)
+    {
+        lock (_gate)
+        {
+            var file = HistoryFiles().FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).Split('_')[^1] == tag);
+            return file is null ? null : ReadKept(Path.GetFileName(file));
         }
     }
 

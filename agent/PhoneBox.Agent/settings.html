@@ -583,6 +583,7 @@ nav a.on::before { color: var(--accent); }
       <div class="card">
         <h3 style="margin-top:0" id="wallKeptTitle">Saved wallpapers</h3>
         <p class="hint" id="wallKeptHint"></p>
+        <div id="wallTurns" style="margin-bottom:12px"></div>
         <div id="wallKept" style="display:flex;flex-wrap:wrap;gap:12px"></div>
       </div>
     </section>
@@ -4379,7 +4380,7 @@ async function loadInfo() {
 // hand-trimmed paste in Apply JSON — gets the same defaults a fresh load does before anything renders.
 function fillDefaults() {
   cfg.libreHardwareMonitorPort ??= 8085;
-  cfg.pages = fitPages(cfg.pages); cfg.shortcuts ??= []; cfg.rules ??= []; cfg.display ??= {}; cfg.display.wallpaper ??= { dim: 45, blur: 0 }; cfg.night = { enabled: true, start: '00:30', end: '07:30', brightness: 0.02, ...cfg.night }; cfg.weather ??= {}; cfg.weather.unit ??= 'celsius'; cfg.weather.model ??= ''; cfg.photos ??= { source: 'folder', folder: '', subfolders: true, immichUrl: '', immichKey: '', immichAlbum: '', immichAlbumName: '' }; cfg.lan ??= { enabled: false, port: 8766 }; cfg.updates ??= { auto: true, repo: 'ersinkoc/phonebox' }; cfg.claude ??= { phoneApprovals: true, timeoutSec: 90, onlyWhenAway: false, shareSessionTitles: false, shareConversation: false, watchWsl: false }; cfg.claude.extraCredentialDirs ??= []; cfg.opencode ??= { phoneApprovals: false, timeoutSec: 90, onlyWhenAway: false, alwaysCountdownSec: 10, watchWsl: false, shareSessionTitles: false, sessions: false };
+  cfg.pages = fitPages(cfg.pages); cfg.shortcuts ??= []; cfg.rules ??= []; cfg.display ??= {}; cfg.display.wallpaper = { dim: 45, blur: 0, rotate: false, everySec: 300, fade: true, items: [], ...cfg.display.wallpaper }; cfg.night = { enabled: true, start: '00:30', end: '07:30', brightness: 0.02, ...cfg.night }; cfg.weather ??= {}; cfg.weather.unit ??= 'celsius'; cfg.weather.model ??= ''; cfg.photos ??= { source: 'folder', folder: '', subfolders: true, immichUrl: '', immichKey: '', immichAlbum: '', immichAlbumName: '' }; cfg.lan ??= { enabled: false, port: 8766 }; cfg.updates ??= { auto: true, repo: 'ersinkoc/phonebox' }; cfg.claude ??= { phoneApprovals: true, timeoutSec: 90, onlyWhenAway: false, shareSessionTitles: false, shareConversation: false, watchWsl: false }; cfg.claude.extraCredentialDirs ??= []; cfg.opencode ??= { phoneApprovals: false, timeoutSec: 90, onlyWhenAway: false, alwaysCountdownSec: 10, watchWsl: false, shareSessionTitles: false, sessions: false };
   cfg.codexBar ??= { providers: ['claude', 'codex', 'antigravity', 'grok'], rotate: true, pageSize: 2, rotateInterval: 8 };
   for (const [k, v] of Object.entries({ language: 'auto', hour12: false, idleReturnSec: 90, switchCountdownSec: 3, touchGraceSec: 20, minDwellSec: 15, holdMaxMin: 30, keepAwake: true, openOnConnect: true,
     showSeconds: true, weekStart: 'monday', vibrate: true, finishToast: true, finishSound: false, approvalSound: false, finishSoundVolume: 70, volumeKeys: true, artTint: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, proximityWake: true, orientation: 'landscape', tabletRows: false, theme: 'default', accent: '#2dd4bf' })) cfg.display[k] ??= v;
@@ -4400,7 +4401,7 @@ async function load() {
   // in English that has display.language = "vi" would otherwise render every editor in English and never rebuild them
   if (window.PhoneBoxI18n) applyLanguageUi(cfg.display?.language || 'auto');
   else localizeCatalog();
-  renderPages(); renderDeck(); renderSideMenu(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderCharge(); bindForm();
+  renderPages(); renderDeck(); renderSideMenu(); renderWallpapers(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderCharge(); bindForm();
   // the editors fill in the sections and fields they own (feeds, cameras, an action's "enabled", ...), so the
   // baseline is taken after they ran: otherwise a freshly loaded page already counts as unsaved, and Revert can never
   // get back to a clean state
@@ -4440,7 +4441,7 @@ async function doSave() {
 }
 
 $('save').onclick = save;
-$('revert').onclick = () => { cfg = JSON.parse(saved); renderPages(); renderDeck(); renderSideMenu(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderPhones(); renderCharge(); bindForm(); changed(); };
+$('revert').onclick = () => { cfg = JSON.parse(saved); renderPages(); renderDeck(); renderSideMenu(); renderWallpapers(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderPhones(); renderCharge(); bindForm(); changed(); };
 // Over USB this also wakes the phone and brings the panel to the front (adb); over Wi-Fi the phone switches to the
 // page selected in the editor through the live stream.
 $('openPhone').onclick = async () => {
@@ -4607,14 +4608,43 @@ async function renderWallpapers() {
   $('wallKeptHint').textContent = sl('Se guardan los últimos 5 que hayas cargado. Toca «Usar» para volver a poner uno.', 'The last 5 you uploaded are kept. Press "Use" to put one back.');
   let list;
   try { list = await (await fetch('/api/settings/wallpapers', { cache: 'no-store' })).json(); } catch (_) { return; }
+  const opt = cfg?.display?.wallpaper;
+  if (opt) {
+    opt.items ??= [];
+    const check = (key, label) => h('label', { class: 'check', style: { marginBottom: '8px' } },
+      h('input', { type: 'checkbox', checked: !!opt[key], onchange: (e) => {
+        opt[key] = e.target.checked;
+        if (key === 'rotate' && opt.rotate && !opt.items.length) opt.items = list.map((w) => w.tag); // all of them to begin with
+        changed(); renderWallpapers();
+      } }), label);
+    $('wallTurns').replaceChildren(
+      check('rotate', sl('Cambiar automáticamente entre los fondos marcados', 'Take turns between the ticked wallpapers')),
+      opt.rotate ? h('div', {},
+        h('div', { class: 'field', style: { maxWidth: '220px' } }, h('label', {}, sl('Cambiar cada', 'Change every')),
+          h('select', { onchange: (e) => { opt.everySec = Number(e.target.value); changed(); } },
+            ...[[10, '10 s'], [30, '30 s'], [60, '1 min'], [300, '5 min'], [900, '15 min'], [1800, '30 min'], [3600, '1 h'], [21600, '6 h'], [86400, sl('1 día', '1 day')]]
+              .map(([v, text]) => h('option', { value: v, selected: opt.everySec === v ? true : null }, text)))),
+        check('fade', sl('Transición suave', 'Fade from one to the next')),
+        h('p', { class: 'hint' }, sl('Marca al menos dos. Pulsa Guardar para que el panel lo aplique.', 'Tick at least two. Press Save for the panel to apply it.'))) : '');
+  }
+  const include = (w) => !opt?.rotate ? null : h('label', { class: 'check', style: { marginTop: '4px' } },
+    h('input', { type: 'checkbox', checked: opt.items.includes(w.tag), onchange: (e) => {
+      opt.items = e.target.checked ? [...opt.items, w.tag] : opt.items.filter((x) => x !== w.tag);
+      changed();
+    } }), sl('Incluir', 'Include'));
   box.replaceChildren(...list.map((w) => h('div', { style: { width: '176px' } },
     h('img', { src: `/api/settings/wallpapers/image?id=${encodeURIComponent(w.id)}`, alt: '', style: { width: '176px', height: '110px', objectFit: 'cover', borderRadius: '8px', display: 'block',
       border: w.active ? '3px solid var(--accent)' : '1px solid var(--line)', boxSizing: 'border-box' } }),
+    include(w),
     h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', gap: '6px' } },
       w.active ? h('span', { class: 'hint' }, sl('En uso', 'In use'))
         : h('button', { class: 'btn sm', type: 'button', onclick: () => pickWallpaper(w.id) }, sl('Usar', 'Use')),
       w.active ? null : h('button', { class: 'btn sm danger', type: 'button', 'aria-label': sl('Quitar de guardados', 'Remove from saved'),
-        onclick: async () => { await fetch(`/api/settings/wallpapers?id=${encodeURIComponent(w.id)}`, { method: 'DELETE' }); renderWallpapers(); } }, '✕')))));
+        onclick: async () => {
+          await fetch(`/api/settings/wallpapers?id=${encodeURIComponent(w.id)}`, { method: 'DELETE' });
+          if (opt?.items.includes(w.tag)) { opt.items = opt.items.filter((x) => x !== w.tag); changed(); }
+          renderWallpapers();
+        } }, '✕')))));
   if (!list.length) box.replaceChildren(h('span', { class: 'hint' }, sl('Todavía no hay fondos guardados.', 'No saved wallpapers yet.')));
 }
 async function pickWallpaper(id) {
@@ -4668,7 +4698,7 @@ $('applyJson').onclick = () => {
     cfg = c;
     fillDefaults();
     $('jsonErr').textContent = '';
-    renderPages(); renderDeck(); renderSideMenu(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderPhones(); renderCharge(); bindForm(); changed(); toast(t('s.jsonLoaded'));
+    renderPages(); renderDeck(); renderSideMenu(); renderWallpapers(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderPhones(); renderCharge(); bindForm(); changed(); toast(t('s.jsonLoaded'));
   }
   catch (e) { $('jsonErr').textContent = e instanceof SyntaxError ? tc('Invalid settings JSON.') : e.message; }
 };

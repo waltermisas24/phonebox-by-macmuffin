@@ -3428,7 +3428,25 @@ export function tick() {
 // ---------------------------------------------------------------- data from the agent
 // The wallpaper (Settings › Display): one picture behind every page, darkened and optionally blurred so the widgets
 // stay readable. Its revision is in the URL, so an unchanged picture comes from the cache and a new one is fetched.
-let wallpaperRev = null;
+// With "take turns" on (Settings › Wallpapers) the panel goes through the ticked saved pictures by the clock, so a
+// reload shows the same one; what is shown is then named by its tag instead of the current wallpaper's revision.
+let wallpaperRev = null, wallpaperOptions = {};
+function wallpaperKey(rev) {
+  const w = wallpaperOptions, set = Array.isArray(w.items) ? w.items : [];
+  if (!w.rotate || !set.length) return String(rev);
+  const every = Math.max(10, +w.everySec || 300);
+  return 'tag:' + set[Math.floor(Date.now() / 1000 / every) % set.length];
+}
+function turnWallpaper(el, cards) {
+  const key = wallpaperKey(cfg.wallpaperRev);
+  if (key === wallpaperRev) return;
+  wallpaperRev = key;
+  showWallpaper(el, cards, key, 0);
+}
+if (typeof document !== 'undefined') setInterval(() => {
+  const el = document.getElementById('wallpaper');
+  if (el && cfg?.wallpaperRev != null) turnWallpaper(el, $('overview').style);
+}, 1000);
 function applyWallpaper(w = {}) {
   const rev = cfg.wallpaperRev ?? null;
   let el = document.getElementById('wallpaper');
@@ -3449,10 +3467,20 @@ function applyWallpaper(w = {}) {
     style.setProperty('--wp-filter', blur ? `blur(${blur}px)` : 'none');
     style.setProperty('--wp-card-filter', blur ? `blur(${0.62 * blur}px)` : 'none'); // a card is the page, smaller
   }
-  if (rev !== wallpaperRev) {
-    wallpaperRev = rev;
-    showWallpaper(el, cards, rev, 0);
-  }
+  wallpaperOptions = w || {};
+  turnWallpaper(el, cards);
+}
+
+function paintWallpaper(el, image) {
+  el.querySelectorAll('.wp-next').forEach((n) => n.remove());
+  if (!wallpaperOptions.fade || !el.style.backgroundImage) { el.style.backgroundImage = image; return; }
+  const next = document.createElement('div');
+  next.className = 'wp-next';
+  next.style.backgroundImage = image;
+  el.append(next);
+  void next.offsetWidth; // the start of the fade is drawn before it is asked to end
+  next.style.opacity = '1';
+  setTimeout(() => { if (next.isConnected) { el.style.backgroundImage = image; next.remove(); } }, 1700);
 }
 
 /**
@@ -3461,12 +3489,13 @@ function applyWallpaper(w = {}) {
  * would stay without its wallpaper until the app is restarted. A failed try is repeated under a new address.
  */
 function showWallpaper(el, cards, rev, attempt) {
-  const url = `${API}/wallpaper?v=${encodeURIComponent(String(rev))}${attempt ? `&try=${attempt}` : ''}`;
+  const query = rev.startsWith('tag:') ? `id=${encodeURIComponent(rev.slice(4))}` : `v=${encodeURIComponent(rev)}`;
+  const url = `${API}/wallpaper?${query}${attempt ? `&try=${attempt}` : ''}`;
   const img = new Image();
   img.onload = () => {
     if (wallpaperRev !== rev) return; // another picture was chosen meanwhile
-    el.style.backgroundImage = `url("${url}")`;
-    cards.setProperty('--wp-image', el.style.backgroundImage);
+    paintWallpaper(el, `url("${url}")`);
+    cards.setProperty('--wp-image', `url("${url}")`);
   };
   img.onerror = () => {
     if (wallpaperRev !== rev || attempt >= 40) return;

@@ -219,6 +219,13 @@ public sealed class WallpaperConfig
     public int Dim { get; set; } = 45;
     /// <summary>Blur in pixels (0–20); a little blur keeps a busy picture from competing with the widgets.</summary>
     public int Blur { get; set; }
+    /// <summary>Takes turns between the saved wallpapers named in <see cref="Items"/>.</summary>
+    public bool Rotate { get; set; }
+    public int EverySec { get; set; } = 300;
+    /// <summary>One picture fades into the next instead of switching at once.</summary>
+    public bool Fade { get; set; } = true;
+    /// <summary>The saved pictures that take turns, by their content tag (WallpaperStore).</summary>
+    public List<string> Items { get; set; } = [];
 }
 
 public sealed class DisplayConfig
@@ -1009,6 +1016,8 @@ public sealed partial class ConfigStore(string path)
         c.Display.Wallpaper ??= new();
         c.Display.Wallpaper.Dim = Math.Clamp(c.Display.Wallpaper.Dim, 0, 90);
         c.Display.Wallpaper.Blur = Math.Clamp(c.Display.Wallpaper.Blur, 0, 20);
+        c.Display.Wallpaper.EverySec = Math.Clamp(c.Display.Wallpaper.EverySec, 10, 86400);
+        c.Display.Wallpaper.Items = (c.Display.Wallpaper.Items ?? []).Where(x => x is { Length: 16 } && x.All(char.IsAsciiHexDigitLower)).Distinct().ToList();
         c.Display.UnreachableNightDelayMin = Math.Clamp(c.Display.UnreachableNightDelayMin, 1, 30);
         // a language the panel does not have falls back to following the phone / browser. Matched case-insensitively
         // so "PT-br" still resolves, but stored in its canonical casing: i18n.js looks pt-BR up by exact code.

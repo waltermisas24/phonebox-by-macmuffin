@@ -1143,8 +1143,16 @@ app.MapGet("/api/config", (ConfigStore cfg, HttpRequest req, ShortcutIconUploads
 });
 
 // The panel's wallpaper (Settings › Display). The panel asks with ?v=<revision>, so the picture may be kept for good.
-app.MapGet("/api/wallpaper", (WallpaperStore wallpaper, HttpResponse res, string? v) =>
+app.MapGet("/api/wallpaper", (WallpaperStore wallpaper, HttpResponse res, string? v, string? id) =>
 {
+    if (id is not null)
+    {
+        // one of the saved pictures, by its tag: those bytes never change, so they may be kept for good
+        if (wallpaper.ReadTagged(id) is not { } kept) return Results.NotFound();
+        res.Headers.CacheControl = "private, max-age=31536000, immutable";
+        res.Headers.XContentTypeOptions = "nosniff";
+        return Results.File(kept.Bytes, kept.ContentType);
+    }
     if (wallpaper.Read() is not { } found) return Results.NotFound();
     // kept for good only when these very bytes are the revision asked for (the revision is their hash): an upload
     // between the config and this request must not leave the new picture cached under the old revision's address
