@@ -223,7 +223,12 @@ internal sealed class PanelForm : Form
         s.IsSwipeNavigationEnabled = false;
         s.AreBrowserAcceleratorKeysEnabled = false;
         web.NavigationCompleted += (_, a) => { if (!a.IsSuccess) _retryAt = DateTime.UtcNow.AddSeconds(3); };
-        web.ProcessFailed += (_, _) => _retryAt = DateTime.UtcNow.AddSeconds(2);
+        web.ProcessFailed += (_, a) =>
+        {
+            // a page or renderer that fails is reloaded; a browser process that is gone takes the web view with it
+            if (a.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) Relaunch("browser process exited");
+            else _retryAt = DateTime.UtcNow.AddSeconds(2);
+        };
         // Diagnosis only (a marker file in the temp folder): frame times of the panel, one line per second.
         if (File.Exists(Path.Combine(Path.GetTempPath(), "phonebox-perf.on")))
         {
@@ -240,8 +245,12 @@ internal sealed class PanelForm : Form
     void Fit()
     {
         if (_cc is null) return;
-        _cc.RasterizationScale = DeviceDpi / 96.0;
-        _cc.Bounds = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
+        try
+        {
+            _cc.RasterizationScale = DeviceDpi / 96.0;
+            _cc.Bounds = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException) { Relaunch(ex.Message); }
     }
 
     void OnTick()
@@ -257,7 +266,12 @@ internal sealed class PanelForm : Form
             Fit();
         }
         else SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x10 | 0x2 | 0x1); // keep on top
-        if (DateTime.UtcNow >= _retryAt && _cc is not null) { _retryAt = DateTime.MaxValue; _cc.CoreWebView2.Reload(); }
+        if (DateTime.UtcNow >= _retryAt && _cc is not null)
+        {
+            _retryAt = DateTime.MaxValue;
+            try { _cc.CoreWebView2.Reload(); }
+            catch (Exception ex) { Relaunch(ex.Message); return; } // the web view is disposed
+        }
         if (!_allowMouse) KeepMouseOut(t);
         var want = _boostMode == "high" || (_boostMode == "touch" && (DateTime.UtcNow - _lastTouch).TotalSeconds < 4);
         if (want != _boosted || (want && _ticks % 10 == 0) || (_boostMode == "normal" && _ticks % 20 == 0)) { _boosted = want; SetPanelPriority(want); }
@@ -334,6 +348,28 @@ internal sealed class PanelForm : Form
     }
 
     int _ticks;
+    bool _relaunching;
+    readonly DateTime _startedAt = DateTime.UtcNow;
+
+    /// <summary>A web view whose browser is gone cannot be brought back: a fresh panel process takes over and this one closes.</summary>
+    void Relaunch(string why)
+    {
+        if (_relaunching) return;
+        _relaunching = true;
+        _tick.Stop();
+        try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "phonebox-panel.log"), DateTime.Now + " relaunch: " + why + Environment.NewLine); } catch { }
+        // one that failed right after starting waits longer, so a browser that cannot start is not retried in a tight loop
+        var wait = new System.Windows.Forms.Timer { Interval = DateTime.UtcNow - _startedAt < TimeSpan.FromSeconds(30) ? 15_000 : 2_000 };
+        wait.Tick += (_, _) =>
+        {
+            wait.Stop();
+            var again = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+            foreach (var arg in Environment.GetCommandLineArgs().Skip(1)) again.ArgumentList.Add(arg);
+            System.Diagnostics.Process.Start(again)?.Dispose();
+            Close();
+        };
+        wait.Start();
+    }
 
     protected override void OnResize(EventArgs e) { base.OnResize(e); Fit(); }
 

@@ -12,6 +12,7 @@
 - Processes page: an unfolded row keeps its place while the rest of the list keeps reordering (it no longer jumps with every
   measurement), and a checkbox
   at the top shows or hides system processes (the locked ones).
+- Native panel: when its web view's browser process goes away, the panel restarts itself instead of showing a .NET error box.
 - Side menu: a folder-divider tab on the right edge of every page opens a drawer with the shortcuts marked "Show in the panel's
   side menu" (Settings > Shortcuts). They start with normal rights even when the agent runs as administrator.
 - Player: the source reads "Opera GX" (and Opera, Brave, Vivaldi) instead of the raw app id, and the volume area has two
