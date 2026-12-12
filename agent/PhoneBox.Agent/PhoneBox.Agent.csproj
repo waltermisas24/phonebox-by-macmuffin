@@ -44,7 +44,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="!$(TargetFramework.Contains('-windows'))">
-    <Compile Remove="Tray.cs;JobObject.cs;AudioControl.cs;AppVolume.cs;MediaMonitor.cs;Panel/**" />
+    <Compile Remove="Tray.cs;JobObject.cs;AudioControl.cs;AppVolume.cs;AsUser.cs;MediaMonitor.cs;Panel/**" />
     <EmbeddedResource Remove="TrayStrings*.resx" />
   </ItemGroup>
 

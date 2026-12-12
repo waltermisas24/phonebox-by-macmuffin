@@ -3388,6 +3388,9 @@ function renderEditor() {
         iconSizeField(s, upd),
         h('div', { class: 'field' }, h('label', {}, t('s.z.colour')), h('div', { class: 'row' }, colorIn), sw)),
       h('div', {}, ...actionFields(s, upd, text, cmdIn, preset),
+        h('div', { class: 'field' }, h('label', { class: 'check' },
+          h('input', { type: 'checkbox', checked: !!s.sideMenu, onchange: (e) => upd('sideMenu', e.target.checked, false) }),
+          (document.documentElement.lang || navigator.language).startsWith('es') ? 'Mostrar en el menú lateral del panel' : "Show in the panel's side menu")),
         h('div', { class: 'field' }, h('label', {}, tc('Id')), s.id ? h('code', {}, s.id) : h('span', { class: 'hint' }, t('s.k.genOnSave'))))));
 }
 

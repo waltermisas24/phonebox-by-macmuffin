@@ -119,7 +119,7 @@ public sealed class AgentConfig
         shortcuts = Shortcuts.Select(s =>
         {
             var pic = shortcutIcon?.Invoke(s);
-            return new { s.Id, s.Label, s.Icon, s.Color, iconSize = s.IconSize, toggle = s.Toggle || s.Cmd is "builtin:mute" or PhoneDevices.MicCmd, hold = s.LongPress is not null, cycle = s.Cmd == "builtin:cycle" && s.Cycle is { Count: > 0 }, iconRev = pic?.Rev, iconUpload = pic?.Upload == true };
+            return new { s.Id, s.Label, s.Icon, s.Color, sideMenu = s.SideMenu, iconSize = s.IconSize, toggle = s.Toggle || s.Cmd is "builtin:mute" or PhoneDevices.MicCmd, hold = s.LongPress is not null, cycle = s.Cmd == "builtin:cycle" && s.Cycle is { Count: > 0 }, iconRev = pic?.Rev, iconUpload = pic?.Upload == true };
         }),
         // names, what a rule reacts to and its action (the phone keeps a rule's page and, for the "night" action,
         // shows the night screen while the rule is active); what a rule matches on stays here
@@ -727,6 +727,8 @@ public sealed class Shortcut
     public List<string>? Steps { get; set; }
     /// <summary>An on / off key: the phone shows its state.</summary>
     public bool Toggle { get; set; }
+    /// <summary>Listed in the panel's side menu (the folder tab at the right edge). Started with normal rights even when the agent is elevated.</summary>
+    public bool SideMenu { get; set; }
     /// <summary>
     /// Where a toggle's state comes from: a pushed value (truthy = on), or "key=value" (on while the key holds that value).
     /// Empty: the agent remembers the last tap.

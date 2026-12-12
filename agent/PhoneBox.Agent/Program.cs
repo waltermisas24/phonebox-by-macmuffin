@@ -1304,6 +1304,11 @@ app.MapPost("/api/procs/restart", (string name, ProcessMonitor procs, ConfigStor
 });
 
 // ?value=37: a number for a key that takes one (its settings give a range); see ShortcutValues
+#if WINDOWS
+// the side menu's "Add" tile: opens Settings › Shortcuts in the computer's browser
+app.MapPost("/api/side-menu/add", (HttpRequest req) =>
+    Results.Json(new { ok = AsUser.Open($"http://127.0.0.1:{req.HttpContext.Connection.LocalPort}/#shortcuts") }));
+#endif
 app.MapPost("/api/run/{id}", (string id, bool? hold, string? value, ConfigStore cfg, PushStore push, AudioControl audio, ILogger<Program> log) =>
     RunShortcutForPhone(cfg.Get(), id, log, push, audio, hold == true, value));
 

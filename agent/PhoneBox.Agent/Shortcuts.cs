@@ -387,6 +387,8 @@ public static class Shortcuts
         if (TestStart.Value is { } test) { test(psi); return; }
 #if WINDOWS
         LetTheNewWindowComeForward();
+        // the side menu's programs must not inherit the agent's administrator rights
+        if (sc.SideMenu && value is null && Environment.IsPrivilegedProcess && AsUser.Start(psi)) return;
         try
         {
             Process.Start(psi);

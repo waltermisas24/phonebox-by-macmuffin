@@ -1075,6 +1075,41 @@ const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : 
 };
 
 // On / off keys light up from the agent's state (D.state.toggles: { id: true | false }).
+// ---------------------------------------------------------------- side menu
+// A folder-divider tab on the right edge of every page: drag it in (or tap it) for the shortcuts marked "side menu".
+let sideMenu = null;
+function buildSideMenu() {
+  const tab = h('button', 'side-tab');
+  tab.setAttribute('aria-label', 'Side menu');
+  tab.innerHTML = '<svg viewBox="0 0 16 200" preserveAspectRatio="none" aria-hidden="true"><path d="M16 0 3 17Q1 20 1 24V176Q1 180 3 183L16 200Z"/></svg>';
+  const scrim = h('div', 'side-scrim'), grid = h('div', 'side-grid'), panel = h('div', 'side-panel', grid);
+  const open = (on) => { document.body.classList.toggle('side-open', on); if (on) refreshSideMenu(); };
+  let from = null;
+  tab.addEventListener('pointerdown', (e) => { from = e.clientX; try { tab.setPointerCapture(e.pointerId); } catch (_) {} });
+  tab.addEventListener('pointermove', (e) => { if (from !== null && from - e.clientX > 20) { from = null; open(true); } });
+  tab.addEventListener('pointerup', (e) => { if (from !== null && Math.abs(e.clientX - from) < 12) open(true); from = null; });
+  tab.addEventListener('pointercancel', () => { from = null; });
+  tab.addEventListener('click', (e) => { if (e.detail === 0) open(true); }); // the keyboard
+  scrim.addEventListener('click', () => open(false));
+  // a tap on a program closes the menu; an on / off key stays, so its new state is seen
+  grid.addEventListener('click', (e) => { const k = e.target.closest('.key'); if (k && !k.classList.contains('toggle')) setTimeout(() => open(false), 250); });
+  document.body.append(tab, scrim, panel);
+  return { grid, sig: '', open };
+}
+function refreshSideMenu() {
+  if (!sideMenu) sideMenu = buildSideMenu();
+  const list = (cfg.shortcuts || []).filter((s) => s.sideMenu);
+  const sig = JSON.stringify(list);
+  if (sig !== sideMenu.sig) {
+    sideMenu.sig = sig;
+    const add = h('button', 'key side-add', h('span', 'k-icon', '+'), h('span', 'k-label', tp('Add')));
+    add.addEventListener('click', () => { haptic(); api('/side-menu/add', 'POST').catch(() => {}); });
+    sideMenu.grid.replaceChildren(...list.map((s) => keyButton(s)), add);
+  }
+  applyToggles(sideMenu.grid);
+}
+if (typeof document !== 'undefined' && document.body) setInterval(refreshSideMenu, 1000);
+
 export function applyToggles(root) {
   const t = D.state?.toggles || {};
   root.querySelectorAll('.key.toggle').forEach((b) => b.classList.toggle('on', t[b.dataset.id] === true));
