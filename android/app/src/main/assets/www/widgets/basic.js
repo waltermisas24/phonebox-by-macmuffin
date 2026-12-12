@@ -1076,35 +1076,74 @@ const metric = (g) => (sort === 'mem' ? g.memMb : sort === 'gpu' ? g.gpu || 0 : 
 
 // On / off keys light up from the agent's state (D.state.toggles: { id: true | false }).
 // ---------------------------------------------------------------- side menu
-// A folder-divider tab on the right edge of every page: drag it in (or tap it) for the shortcuts marked "side menu".
+// A folder-divider tab on the edge of every page: drag it in (or tap it) for the shortcuts marked "side menu".
+// How it looks and behaves is set in Settings › Side menu (cfg.sideMenu).
+const SIDE_DEFAULTS = { enabled: true, side: 'right', position: 50, length: 30, thickness: 14, color: '#ffffff', opacity: 42, columns: 2, iconSize: 66, labels: true, dim: 45, closeOnRun: true, autoCloseSec: 0, showAdd: true, order: [] };
 let sideMenu = null;
+const sideOptions = () => ({ ...SIDE_DEFAULTS, ...(cfg.sideMenu || {}) });
 function buildSideMenu() {
   const tab = h('button', 'side-tab');
   tab.setAttribute('aria-label', 'Side menu');
   tab.innerHTML = '<svg viewBox="0 0 16 200" preserveAspectRatio="none" aria-hidden="true"><path d="M16 0 3 17Q1 20 1 24V176Q1 180 3 183L16 200Z"/></svg>';
   const scrim = h('div', 'side-scrim'), grid = h('div', 'side-grid'), panel = h('div', 'side-panel', grid);
-  const open = (on) => { document.body.classList.toggle('side-open', on); if (on) refreshSideMenu(); };
+  let idle = 0;
+  const rest = () => { // closes by itself after a while without a touch, when that is set
+    clearTimeout(idle);
+    const sec = sideOptions().autoCloseSec;
+    if (sec > 0 && document.body.classList.contains('side-open')) idle = setTimeout(() => open(false), sec * 1000);
+  };
+  const open = (on) => { document.body.classList.toggle('side-open', on); if (on) refreshSideMenu(); rest(); };
+  panel.addEventListener('pointerdown', rest);
+  panel.addEventListener('scroll', rest, { passive: true });
   let from = null;
+  const inward = (x) => (sideOptions().side === 'left' ? x - from : from - x); // how far the finger went into the screen
   tab.addEventListener('pointerdown', (e) => { from = e.clientX; try { tab.setPointerCapture(e.pointerId); } catch (_) {} });
-  tab.addEventListener('pointermove', (e) => { if (from !== null && from - e.clientX > 20) { from = null; open(true); } });
+  tab.addEventListener('pointermove', (e) => { if (from !== null && inward(e.clientX) > 20) { from = null; open(true); } });
   tab.addEventListener('pointerup', (e) => { if (from !== null && Math.abs(e.clientX - from) < 12) open(true); from = null; });
   tab.addEventListener('pointercancel', () => { from = null; });
   tab.addEventListener('click', (e) => { if (e.detail === 0) open(true); }); // the keyboard
   scrim.addEventListener('click', () => open(false));
   // a tap on a program closes the menu; an on / off key stays, so its new state is seen
-  grid.addEventListener('click', (e) => { const k = e.target.closest('.key'); if (k && !k.classList.contains('toggle')) setTimeout(() => open(false), 250); });
+  grid.addEventListener('click', (e) => { const k = e.target.closest('.key'); if (k && !k.classList.contains('toggle') && sideOptions().closeOnRun) setTimeout(() => open(false), 250); });
   document.body.append(tab, scrim, panel);
-  return { grid, sig: '', open };
+  return { tab, scrim, panel, grid, sig: '', open };
+}
+function styleSideMenu(o) {
+  const { tab, scrim, panel, grid } = sideMenu;
+  document.body.classList.toggle('side-left', o.side === 'left');
+  document.body.classList.toggle('side-off', !o.enabled);
+  tab.style.height = o.length + '%';
+  tab.style.top = Math.min(100 - o.length, Math.max(0, o.position - o.length / 2)) + '%';
+  tab.style.width = o.thickness + 14 + 'px'; // wider than it looks, so a finger finds it
+  const svg = tab.querySelector('svg');
+  svg.style.width = o.thickness + 'px';
+  svg.style.fill = o.color;
+  svg.style.opacity = o.opacity / 100;
+  scrim.style.background = `rgba(0, 0, 0, ${o.dim / 100})`;
+  const tile = Math.max(92, o.iconSize + 32);
+  panel.style.width = `min(${o.columns * tile + (o.columns - 1) * 10 + 26}px, 86vw)`;
+  grid.style.gridTemplateColumns = `repeat(${o.columns}, minmax(0, 1fr))`;
+  grid.style.gridAutoRows = o.iconSize + (o.labels ? 38 : 18) + 'px';
+  grid.style.setProperty('--side-icon', o.iconSize + 'px');
+  grid.classList.toggle('no-labels', !o.labels);
 }
 function refreshSideMenu() {
   if (!sideMenu) sideMenu = buildSideMenu();
-  const list = (cfg.shortcuts || []).filter((s) => s.sideMenu);
-  const sig = JSON.stringify(list);
+  const o = sideOptions();
+  const at = (s) => { const i = o.order.indexOf(s.id); return i < 0 ? o.order.length : i; };
+  const list = (cfg.shortcuts || []).filter((s) => s.sideMenu).sort((a, b) => at(a) - at(b));
+  const sig = JSON.stringify([o, list]);
   if (sig !== sideMenu.sig) {
     sideMenu.sig = sig;
-    const add = h('button', 'key side-add', h('span', 'k-icon', '+'), h('span', 'k-label', tp('Add')));
-    add.addEventListener('click', () => { haptic(); api('/side-menu/add', 'POST').catch(() => {}); });
-    sideMenu.grid.replaceChildren(...list.map((s) => keyButton(s)), add);
+    styleSideMenu(o);
+    const keys = list.map((s) => keyButton(s, { label: o.labels }));
+    if (o.showAdd) {
+      const add = h('button', 'key side-add', h('span', 'k-icon', '+'), h('span', 'k-label', tp('Add')));
+      add.addEventListener('click', () => { haptic(); api('/side-menu/add', 'POST').catch(() => {}); });
+      keys.push(add);
+    }
+    sideMenu.grid.replaceChildren(...keys);
+    if (!o.enabled) sideMenu.open(false);
   }
   applyToggles(sideMenu.grid);
 }

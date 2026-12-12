@@ -22,6 +22,7 @@ public sealed class AgentConfig
     public WeatherConfig Weather { get; set; } = new();
     public PingConfig Ping { get; set; } = new();
     public NightConfig Night { get; set; } = new();
+    public SideMenuConfig SideMenu { get; set; } = new();
     public DisplayConfig Display { get; set; } = new();
     public LanConfig Lan { get; set; } = new();
     public UpdateConfig Updates { get; set; } = new();
@@ -116,6 +117,7 @@ public sealed class AgentConfig
         }),
         // cameras: only how often the Camera widget may ask for a picture; the addresses and names stay on this computer
         cameras = Cameras.Sources.Select(c => new { c.Id, c.Fps }),
+        sideMenu = SideMenu,
         shortcuts = Shortcuts.Select(s =>
         {
             var pic = shortcutIcon?.Invoke(s);
@@ -706,6 +708,48 @@ public sealed class CalendarSource
     public string? Color { get; set; }
 }
 
+/// <summary>How the panel's side menu looks and behaves (Settings › Side menu). What it lists: <see cref="Shortcut.SideMenu"/>.</summary>
+public sealed class SideMenuConfig
+{
+    public bool Enabled { get; set; } = true;
+    /// <summary>"right" or "left".</summary>
+    public string Side { get; set; } = "right";
+    /// <summary>Where the middle of the tab sits, in % of the screen's height.</summary>
+    public int Position { get; set; } = 50;
+    /// <summary>The tab's length in % of the screen's height.</summary>
+    public int Length { get; set; } = 30;
+    /// <summary>The tab's width in px.</summary>
+    public int Thickness { get; set; } = 14;
+    public string Color { get; set; } = "#ffffff";
+    public int Opacity { get; set; } = 42;
+    public int Columns { get; set; } = 2;
+    public int IconSize { get; set; } = 66;
+    public bool Labels { get; set; } = true;
+    /// <summary>How dark the rest of the screen gets while the menu is open, in %.</summary>
+    public int Dim { get; set; } = 45;
+    public bool CloseOnRun { get; set; } = true;
+    /// <summary>Closes by itself after this many seconds without a touch; 0 = stays open.</summary>
+    public int AutoCloseSec { get; set; }
+    public bool ShowAdd { get; set; } = true;
+    /// <summary>Shortcut ids in the order the menu lists them; ones not named here follow in the shortcuts' own order.</summary>
+    public List<string> Order { get; set; } = [];
+
+    public void Normalize()
+    {
+        Side = Side == "left" ? "left" : "right";
+        Position = Math.Clamp(Position, 0, 100);
+        Length = Math.Clamp(Length, 10, 100);
+        Thickness = Math.Clamp(Thickness, 8, 40);
+        if (Color is not { Length: 7 } || Color[0] != '#' || !Color[1..].All(char.IsAsciiHexDigit)) Color = "#ffffff";
+        Opacity = Math.Clamp(Opacity, 10, 100);
+        Columns = Math.Clamp(Columns, 1, 4);
+        IconSize = Math.Clamp(IconSize, 32, 110);
+        Dim = Math.Clamp(Dim, 0, 90);
+        AutoCloseSec = Math.Clamp(AutoCloseSec, 0, 300);
+        Order = (Order ?? []).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+    }
+}
+
 public sealed class Shortcut
 {
     public string Id { get; set; } = "";
@@ -934,6 +978,8 @@ public sealed partial class ConfigStore(string path)
         c.CodexBar.PageSize = Math.Clamp(c.CodexBar.PageSize, 0, 6);
         c.CodexBar.RotateInterval = Math.Clamp(c.CodexBar.RotateInterval, 2, 300);
         c.Night ??= new();
+        c.SideMenu ??= new();
+        c.SideMenu.Normalize();
         c.Controls ??= new();
         c.Controls.Actions ??= [];
         c.Controls.Profiles ??= [];

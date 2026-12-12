@@ -13,6 +13,7 @@
   measurement), and a checkbox
   at the top shows or hides system processes (the locked ones).
 - Native panel: when its web view's browser process goes away, the panel restarts itself instead of showing a .NET error box.
+- Settings › Side menu: show or hide it, side, position, length, width, colour and opacity of the tab; columns, icon size, names, darkening, closing behaviour and the Add tile of the drawer; which shortcuts it lists and their order, with a preview.
 - Side menu: a folder-divider tab on the right edge of every page opens a drawer with the shortcuts marked "Show in the panel's
   side menu" (Settings > Shortcuts). They start with normal rights even when the agent runs as administrator.
 - Player: the source reads "Opera GX" (and Opera, Brave, Vivaldi) instead of the raw app id, and the volume area has two
