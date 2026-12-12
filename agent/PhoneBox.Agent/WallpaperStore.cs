@@ -92,29 +92,37 @@ public sealed class WallpaperStore(string? dir = null)
         if (ExtensionByContentType.Values.FirstOrDefault(e => LooksValid(e, bytes)) is not { } ext)
             return "Only JPEG, PNG or WEBP pictures are supported";
 
+        lock (_gate)
+        {
+            KeepCurrentLocked(); // the one being replaced stays in the history
+            if (ReplaceLocked(bytes, ext) is { } err) return err;
+            KeepLocked(bytes, ext);
+            return null;
+        }
+    }
+
+    private string? ReplaceLocked(byte[] bytes, string ext)
+    {
         Directory.CreateDirectory(_dir);
         var target = PathFor(ext);
         var tmp = target + ".tmp";
-        lock (_gate)
+        // the new picture is in place before the other formats go, so a failed write keeps the old one
+        try
         {
-            // the new picture is in place before the other formats go, so a failed write keeps the old one
-            try
-            {
-                File.WriteAllBytes(tmp, bytes);
-                File.Move(tmp, target, overwrite: true);
-            }
-            finally
-            {
-                try { File.Delete(tmp); } catch { }
-            }
-            RemoveLocked(exceptExtension: ext);
-            _revision = null; // hashed again: a same-sized picture can land on the same file time on Windows
-            if (ExtensionByContentType.Values.Any(other => other != ext && File.Exists(PathFor(other))))
-            {
-                // Read looks in a fixed order: an old file that could not be deleted would still be served
-                try { File.Delete(target); } catch { }
-                return "The previous wallpaper is in use and could not be replaced. Try again in a moment.";
-            }
+            File.WriteAllBytes(tmp, bytes);
+            File.Move(tmp, target, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(tmp); } catch { }
+        }
+        RemoveLocked(exceptExtension: ext);
+        _revision = null; // hashed again: a same-sized picture can land on the same file time on Windows
+        if (ExtensionByContentType.Values.Any(other => other != ext && File.Exists(PathFor(other))))
+        {
+            // Read looks in a fixed order: an old file that could not be deleted would still be served
+            try { File.Delete(target); } catch { }
+            return "The previous wallpaper is in use and could not be replaced. Try again in a moment.";
         }
         return null;
     }
@@ -125,6 +133,7 @@ public sealed class WallpaperStore(string? dir = null)
     {
         lock (_gate)
         {
+            KeepCurrentLocked(); // removing the wallpaper does not lose it: it can be picked again
             RemoveLocked();
             return Current() is null ? null : "The wallpaper is in use and could not be removed. Try again in a moment.";
         }
@@ -136,6 +145,99 @@ public sealed class WallpaperStore(string? dir = null)
         {
             if (ext == exceptExtension) continue;
             try { File.Delete(PathFor(ext)); } catch { }
+        }
+    }
+
+    // ---- the pictures kept: the last few saved, newest first, in wallpapers/<when>_<revision>.<ext>
+
+    public const int Kept = 5;
+    private string HistoryDir => Path.Combine(_dir, "wallpapers");
+
+    public sealed record Saved(string Id, long Size, bool Active);
+
+    private List<string> HistoryFiles() => Directory.Exists(HistoryDir)
+        ? Directory.GetFiles(HistoryDir).Where(f => ExtensionByContentType.ContainsValue(Path.GetExtension(f)))
+            .OrderByDescending(Path.GetFileName, StringComparer.Ordinal).ToList()
+        : [];
+
+    private static string RevisionTag(byte[] bytes) => "_" + ContentRevision(bytes).ToString("x16");
+
+    /// <summary>Puts the picture first in the history; the same picture is not kept twice. A history that cannot be
+    /// written never stops the wallpaper itself.</summary>
+    private void KeepLocked(byte[] bytes, string ext)
+    {
+        try
+        {
+            Directory.CreateDirectory(HistoryDir);
+            var tag = RevisionTag(bytes);
+            foreach (var old in HistoryFiles().Where(f => Path.GetFileNameWithoutExtension(f).EndsWith(tag))) File.Delete(old);
+            var newest = HistoryFiles().Select(Path.GetFileName).FirstOrDefault()?.Split('_')[0];
+            var when = DateTime.UtcNow.Ticks;
+            if (long.TryParse(newest, out var last) && when <= last) when = last + 1; // two saves within one clock tick
+            File.WriteAllBytes(Path.Combine(HistoryDir, when.ToString("d19") + tag + ext), bytes);
+            foreach (var extra in HistoryFiles().Skip(Kept)) File.Delete(extra);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Adds the wallpaper in use when the history does not have it yet (one saved before there was one).</summary>
+    private void KeepCurrentLocked()
+    {
+        if (Current() is not { } file) return;
+        try
+        {
+            var bytes = File.ReadAllBytes(file);
+            var tag = RevisionTag(bytes);
+            if (!HistoryFiles().Any(f => Path.GetFileNameWithoutExtension(f).EndsWith(tag))) KeepLocked(bytes, Path.GetExtension(file));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    public IReadOnlyList<Saved> History()
+    {
+        lock (_gate)
+        {
+            KeepCurrentLocked();
+            var active = Revision() is { } rev ? "_" + rev.ToString("x16") : null;
+            return HistoryFiles().Select(f => new Saved(Path.GetFileName(f), new FileInfo(f).Length,
+                active is not null && Path.GetFileNameWithoutExtension(f).EndsWith(active))).ToList();
+        }
+    }
+
+    // an id is only ever matched against the files listed, so it cannot name anything outside the history
+    private string? Find(string id) => HistoryFiles().FirstOrDefault(f => Path.GetFileName(f) == id);
+
+    public (byte[] Bytes, string ContentType)? ReadKept(string id)
+    {
+        lock (_gate)
+        {
+            if (Find(id) is not { } file) return null;
+            var type = ExtensionByContentType.First(p => p.Value == Path.GetExtension(file)).Key;
+            try { return (File.ReadAllBytes(file), type); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        }
+    }
+
+    /// <summary>Makes a kept picture the wallpaper again; the history keeps its order.</summary>
+    public string? Use(string id)
+    {
+        lock (_gate)
+        {
+            if (Find(id) is not { } file) return "That wallpaper is no longer saved";
+            KeepCurrentLocked();
+            try { return ReplaceLocked(File.ReadAllBytes(file), Path.GetExtension(file)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "The wallpaper could not be read"; }
+        }
+    }
+
+    /// <summary>Drops a picture from the history (the wallpaper in use is not touched).</summary>
+    public bool Forget(string id)
+    {
+        lock (_gate)
+        {
+            if (Find(id) is not { } file) return false;
+            try { File.Delete(file); return true; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
         }
     }
 

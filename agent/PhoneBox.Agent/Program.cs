@@ -1187,6 +1187,28 @@ app.MapDelete("/api/settings/wallpaper", (HttpRequest req, ConfigStore cfg, Wall
     }
 });
 
+// The last wallpapers saved (Settings › Wallpapers): list, look at, use again, drop. Local only, like the rest.
+app.MapGet("/api/settings/wallpapers", (WallpaperStore wallpaper) => Results.Json(wallpaper.History()));
+app.MapGet("/api/settings/wallpapers/image", (string id, WallpaperStore wallpaper, HttpResponse res) =>
+{
+    if (wallpaper.ReadKept(id) is not { } found) return Results.NotFound();
+    res.Headers.XContentTypeOptions = "nosniff";
+    return Results.File(found.Bytes, found.ContentType);
+});
+app.MapPost("/api/settings/wallpapers/use", (string id, HttpRequest req, ConfigStore cfg, WallpaperStore wallpaper) =>
+{
+    lock (IconCommit)
+    {
+        if (cfg.VersionConflict(req.Headers["X-Config-Version"])) return Results.Json(new { error = ConfigStore.Conflict }, statusCode: StatusCodes.Status409Conflict);
+        var error = wallpaper.Use(id);
+        cfg.Touch(); // also after a failure halfway: the panel must load whatever is there now
+        return error is null ? Results.Ok(new { version = cfg.VersionText })
+            : Results.Json(new { error, version = cfg.VersionText }, statusCode: StatusCodes.Status409Conflict);
+    }
+});
+app.MapDelete("/api/settings/wallpapers", (string id, WallpaperStore wallpaper) =>
+    wallpaper.Forget(id) ? Results.Ok(new { ok = true }) : Results.NotFound());
+
 // Phones that have talked to this agent, with their settings (Settings › Phones).
 app.MapGet("/api/phones", (ConfigStore cfg) =>
 {
