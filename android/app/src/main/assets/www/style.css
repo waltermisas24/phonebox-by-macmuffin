@@ -379,6 +379,18 @@ body.night #wake { z-index: 31; }
 #ncX { padding: 5px 12px 5px 6px !important; color: var(--muted); }
 body.night #navCard, body.night #navChip { display: none; }
 
+/* the AI banner (main.js): slides in from the edge in the AI's colour */
+.ai-banner { position: fixed; z-index: 21; display: flex; align-items: center; gap: 18px; box-sizing: border-box; padding: 0 22px; overflow: hidden; cursor: pointer; box-shadow: 0 10px 34px rgba(0, 0, 0, .55); transition: transform .42s cubic-bezier(.2, .9, .25, 1); }
+.ai-banner.right { right: 0; border-radius: 26px 0 0 26px; transform: translateX(105%); }
+.ai-banner.left { left: 0; border-radius: 0 26px 26px 0; transform: translateX(-105%); }
+.ai-banner.on { transform: none; }
+.ai-banner .ab-logo { flex: none; font-size: calc(var(--ab-size, 130px) * .46); line-height: 1; }
+.ai-banner .ab-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ai-banner .ab-text > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-banner small { font-size: calc(var(--ab-size, 130px) * .12); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; opacity: .82; }
+.ai-banner b { font-size: calc(var(--ab-size, 130px) * .21); }
+.ai-banner .ab-text > span { font-size: calc(var(--ab-size, 130px) * .14); opacity: .9; }
+
 .toast {
   position: fixed; z-index: 20; left: 50%; bottom: 24px; transform: translate(-50%, 20px);
   display: flex; flex-direction: column; align-items: center; max-width: 80vw;

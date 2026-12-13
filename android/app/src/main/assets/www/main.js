@@ -499,6 +499,54 @@ export function toast(msg, kind = '', title = '', seconds = 2.6) {
   toastTimer = setTimeout(() => (t.className = 'toast ' + kind), Math.max(1, seconds) * 1000);
 }
 
+// ---------------------------------------------------------------- AI banner
+// A big bar in the AI's colour that slides in from the edge and hides again: a session finished, or one waits for you.
+// Look and timing: Settings › Notifications (cfg.banner). One at a time; the next waits its turn.
+const BANNER_DEFAULTS = { enabled: true, side: 'right', position: 30, width: 62, height: 130, seconds: 6, notes: true, colors: {} };
+export const AI_BANNERS = {
+  claude: ['Claude', '✳', '#d97757'], codex: ['Codex', '◎', '#10a37f'], cursor: ['Cursor', '◆', '#22b8cf'],
+  antigravity: ['Antigravity', '✦', '#38bdf8'], grok: ['Grok', '✶', '#e2e8f0'], opencode: ['OpenCode', '◈', '#8b5cf6'], other: ['PhoneBox', '●', '#475569'],
+};
+const bannerOptions = () => ({ ...BANNER_DEFAULTS, ...(cfg.banner || {}) });
+const bannerQueue = [];
+let bannerNow = null;
+export function banner(msg) {
+  if (bannerQueue.length < 6) bannerQueue.push(msg);
+  if (!bannerNow) nextBanner();
+}
+function nextBanner() {
+  const msg = bannerQueue.shift();
+  if (!msg) return;
+  const o = bannerOptions();
+  const key = AI_BANNERS[msg.ai] ? msg.ai : 'other';
+  const [name, logo, fallback] = AI_BANNERS[key];
+  const color = o.colors?.[key] || fallback;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  const el = h('div', 'ai-banner ' + (o.side === 'left' ? 'left' : 'right'),
+    h('span', 'ab-logo', logo),
+    h('span', 'ab-text', h('small', null, [msg.ai ? name : '', msg.sub].filter(Boolean).join(' · ')), h('b', null, rich(msg.title || msg.text || '')), msg.title && msg.text ? h('span', null, rich(msg.text)) : null));
+  el.setAttribute('role', 'status');
+  el.style.background = color;
+  el.style.color = (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#10141a' : '#fff'; // readable on a light or a dark colour
+  el.style.width = o.width + '%';
+  el.style.height = o.height + 'px';
+  el.style.top = `calc(${o.position}% - ${o.height * o.position / 100}px)`; // 0 = against the top, 100 = the bottom
+  el.style.setProperty('--ab-size', o.height + 'px');
+  document.body.append(el);
+  void el.offsetWidth; // drawn off screen first, so that it slides in
+  el.classList.add('on');
+  let timer = 0;
+  const away = () => {
+    if (bannerNow !== el) return;
+    clearTimeout(timer);
+    el.classList.remove('on');
+    setTimeout(() => { el.remove(); bannerNow = null; nextBanner(); }, 450);
+  };
+  bannerNow = el;
+  timer = setTimeout(away, Math.max(2, +msg.seconds || o.seconds) * 1000);
+  el.addEventListener('click', away);
+}
+
 // ---------------------------------------------------------------- charts
 export function sizeCanvas(c) {
   const dpr = window.devicePixelRatio || 1;
@@ -1138,10 +1186,14 @@ export function notifyTransitions(sessions) {
     if (workLoaded && before && before !== s.status) {
       if (s.status === 'waiting') {
         buzz('0,90,90,90,90,160');
-        toast(s.waitingFor || t('panel.needsInput'), 'err', s.name);
+        if (bannerOptions().enabled) banner({ ai: s.tool, title: s.name, text: s.waitingFor || t('panel.needsInput'), sub: s.project });
+        else toast(s.waitingFor || t('panel.needsInput'), 'err', s.name);
       } else if (s.status === 'idle' && (before === 'busy' || before === 'shell')) {
         buzz('0,70,110,70');
-        if (cfg.display?.finishToast !== false) toast(t('panel.sessionFinished', { name: s.name }), 'ok');
+        if (cfg.display?.finishToast !== false) {
+          if (bannerOptions().enabled) banner({ ai: s.tool, title: t('panel.sessionFinished', { name: s.title || s.name }), sub: s.project });
+          else toast(t('panel.sessionFinished', { name: s.name }), 'ok');
+        }
         finished++;
       }
     }
@@ -1373,7 +1425,9 @@ export function handleNotify(d) {
   const level = d.level === 'error' ? 'err' : d.level === 'ok' || d.level === 'success' ? 'ok' : d.level === 'warn' ? 'warn' : '';
   if (d.wake && nightOn) { wakeUntil = Date.now() + 30_000; setNight(false); }
   undim();
-  toast(d.text || '', level, d.title || '', d.seconds || 5);
+  const o = bannerOptions();
+  if (o.enabled && (d.ai ? true : o.notes)) banner({ ai: typeof d.ai === 'string' ? d.ai.toLowerCase() : '', title: d.title || '', text: d.text || '', seconds: d.seconds });
+  else toast(d.text || '', level, d.title || '', d.seconds || 5);
   if (d.vibrate !== false) buzz(level === 'err' ? '0,90,90,90,90,160' : '0,70,110,70');
   D.notes.unshift({ title: d.title || '', text: d.text || '', level: d.level || 'info', at: Date.now() });
   D.notes = D.notes.slice(0, 30);

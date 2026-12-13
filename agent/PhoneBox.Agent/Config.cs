@@ -23,6 +23,7 @@ public sealed class AgentConfig
     public PingConfig Ping { get; set; } = new();
     public NightConfig Night { get; set; } = new();
     public SideMenuConfig SideMenu { get; set; } = new();
+    public BannerConfig Banner { get; set; } = new();
     public DisplayConfig Display { get; set; } = new();
     public LanConfig Lan { get; set; } = new();
     public UpdateConfig Updates { get; set; } = new();
@@ -118,6 +119,7 @@ public sealed class AgentConfig
         // cameras: only how often the Camera widget may ask for a picture; the addresses and names stay on this computer
         cameras = Cameras.Sources.Select(c => new { c.Id, c.Fps }),
         sideMenu = SideMenu,
+        banner = Banner,
         shortcuts = Shortcuts.Select(s =>
         {
             var pic = shortcutIcon?.Invoke(s);
@@ -757,6 +759,36 @@ public sealed class SideMenuConfig
     }
 }
 
+/// <summary>The big banner that slides in when an AI session finishes or needs you (Settings › Notifications).</summary>
+public sealed class BannerConfig
+{
+    /// <summary>Off: the small message at the bottom, as before.</summary>
+    public bool Enabled { get; set; } = true;
+    public string Side { get; set; } = "right";
+    /// <summary>Where the middle of the banner sits, in % of the screen's height.</summary>
+    public int Position { get; set; } = 30;
+    /// <summary>Width in % of the screen.</summary>
+    public int Width { get; set; } = 62;
+    /// <summary>Height in px.</summary>
+    public int Height { get; set; } = 130;
+    public int Seconds { get; set; } = 6;
+    /// <summary>Messages sent to /api/notify use the banner too.</summary>
+    public bool Notes { get; set; } = true;
+    /// <summary>"#rrggbb" per AI (claude, codex, …); one not named here keeps the panel's own colour.</summary>
+    public Dictionary<string, string> Colors { get; set; } = [];
+
+    public void Normalize()
+    {
+        Side = Side == "left" ? "left" : "right";
+        Position = Math.Clamp(Position, 0, 100);
+        Width = Math.Clamp(Width, 30, 100);
+        Height = Math.Clamp(Height, 60, 260);
+        Seconds = Math.Clamp(Seconds, 2, 60);
+        Colors = (Colors ?? []).Where(c => c.Key is { Length: > 0 and <= 20 } && c.Value is { Length: 7 } v && v[0] == '#' && v[1..].All(char.IsAsciiHexDigit))
+            .ToDictionary(c => c.Key, c => c.Value);
+    }
+}
+
 public sealed class Shortcut
 {
     public string Id { get; set; } = "";
@@ -987,6 +1019,8 @@ public sealed partial class ConfigStore(string path)
         c.Night ??= new();
         c.SideMenu ??= new();
         c.SideMenu.Normalize();
+        c.Banner ??= new();
+        c.Banner.Normalize();
         c.Controls ??= new();
         c.Controls.Actions ??= [];
         c.Controls.Profiles ??= [];
