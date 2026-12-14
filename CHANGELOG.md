@@ -15,7 +15,8 @@
 - Native panel: when its web view's browser process goes away, the panel restarts itself instead of showing a .NET error box.
 - Settings › Wallpapers: the wallpaper has its own section, and the last 5 saved are kept so one can be put back or dropped.
 - Settings › Wallpapers: the panel can take turns between the ticked saved wallpapers, at a chosen interval, with or without a fade.
-- A big banner in the AI's colour slides in when a session finishes or waits for you (and for /api/notify messages, which may name an `ai`). Settings › Notifications: side, position, width, height, time, colour per AI, preview and test.
+- A big banner in the AI's colour slides in when a session finishes or waits for you (and for /api/notify messages, which may name an `ai`). Settings › Notifications: side, position, width, height, time, colour per AI, preview and test. Each AI shows its brand's own mark (from LobeHub Icons, MIT).
+  A ring around the mark shows the time left, and an Open button brings the session's window to the front (Windows).
 - Settings › Side menu: show or hide it, side, position, length, width, colour and opacity of the tab; columns, icon size, names, darkening, closing behaviour and the Add tile of the drawer; which shortcuts it lists and their order, with a preview.
 - Side menu: a folder-divider tab on the right edge of every page opens a drawer with the shortcuts marked "Show in the panel's
   side menu" (Settings > Shortcuts). They start with normal rights even when the agent runs as administrator.

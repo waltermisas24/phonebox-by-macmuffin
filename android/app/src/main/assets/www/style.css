@@ -384,8 +384,14 @@ body.night #navCard, body.night #navChip { display: none; }
 .ai-banner.right { right: 0; border-radius: 26px 0 0 26px; transform: translateX(105%); }
 .ai-banner.left { left: 0; border-radius: 0 26px 26px 0; transform: translateX(-105%); }
 .ai-banner.on { transform: none; }
-.ai-banner .ab-logo { flex: none; font-size: calc(var(--ab-size, 130px) * .46); line-height: 1; }
-.ai-banner .ab-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ai-banner .ab-ring { flex: none; position: relative; display: grid; place-items: center; width: calc(var(--ab-size, 130px) * .76); height: calc(var(--ab-size, 130px) * .76); }
+.ai-banner .ab-ring > svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke: currentColor; stroke-width: 3; }
+.ai-banner .ab-track { opacity: .25; }
+.ai-banner .ab-left { stroke-dasharray: 100; stroke-linecap: round; animation: ab-left linear forwards; }
+@keyframes ab-left { to { stroke-dashoffset: 100; } }
+.ai-banner .ab-logo { font-size: calc(var(--ab-size, 130px) * .42); line-height: 1; }
+.ai-banner .ab-text { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ai-banner .ab-open { flex: none; font: inherit; font-weight: 700; font-size: calc(var(--ab-size, 130px) * .15); min-height: calc(var(--ab-size, 130px) * .42); padding: 0 calc(var(--ab-size, 130px) * .16); border: 2px solid currentColor; border-radius: 999px; background: rgba(127, 127, 127, .22); color: inherit; cursor: pointer; }
 .ai-banner .ab-text > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ai-banner small { font-size: calc(var(--ab-size, 130px) * .12); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; opacity: .82; }
 .ai-banner b { font-size: calc(var(--ab-size, 130px) * .21); }

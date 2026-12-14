@@ -4,6 +4,7 @@
 import { designGrid, gridForViewport, placeWidget, widgetsOnGrid } from './grid.js';
 import { W } from './registry.js';
 import './appearance.js';
+import './ai-logos.js';
 import { cached } from './widgets/helpers.js';
 import './widgets/basic.js';
 import './widgets/stack.js';
@@ -522,9 +523,20 @@ function nextBanner() {
   const [name, logo, fallback] = AI_BANNERS[key];
   const color = o.colors?.[key] || fallback;
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  const mark = h('span', 'ab-logo', logo), svg = globalThis.aiLogo(key, '1em');
+  if (svg) mark.innerHTML = svg; // the brand's own mark; other messages keep the dot
+  const ms = Math.max(2, +msg.seconds || o.seconds) * 1000;
+  const es = I18n?.getLang?.().startsWith('es');
+  // the time left, as a ring around the mark that empties until the banner hides
+  const ring = h('span', 'ab-ring');
+  ring.innerHTML = '<svg viewBox="0 0 40 40" aria-hidden="true"><circle class="ab-track" cx="20" cy="20" r="18"/><circle class="ab-left" cx="20" cy="20" r="18" pathLength="100"/></svg>';
+  ring.querySelector('.ab-left').style.animationDuration = ms + 'ms';
+  ring.append(mark);
+  const go = msg.focus ? h('button', 'ab-open', es ? 'Abrir' : 'Open') : null;
   const el = h('div', 'ai-banner ' + (o.side === 'left' ? 'left' : 'right'),
-    h('span', 'ab-logo', logo),
-    h('span', 'ab-text', h('small', null, [msg.ai ? name : '', msg.sub].filter(Boolean).join(' · ')), h('b', null, rich(msg.title || msg.text || '')), msg.title && msg.text ? h('span', null, rich(msg.text)) : null));
+    ring,
+    h('span', 'ab-text', h('small', null, [msg.ai ? name : '', msg.sub].filter(Boolean).join(' · ')), h('b', null, rich(msg.title || msg.text || '')), msg.title && msg.text ? h('span', null, rich(msg.text)) : null),
+    go);
   el.setAttribute('role', 'status');
   el.style.background = color;
   el.style.color = (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#10141a' : '#fff'; // readable on a light or a dark colour
@@ -543,8 +555,14 @@ function nextBanner() {
     setTimeout(() => { el.remove(); bannerNow = null; nextBanner(); }, 450);
   };
   bannerNow = el;
-  timer = setTimeout(away, Math.max(2, +msg.seconds || o.seconds) * 1000);
+  timer = setTimeout(away, ms);
   el.addEventListener('click', away);
+  go?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    away();
+    const r = await api('/work/focus?' + new URLSearchParams(msg.focus), 'POST', 6000).catch(() => null);
+    if (!r?.ok) toast(es ? 'No encontré la ventana' : 'Window not found', 'warn');
+  });
 }
 
 // ---------------------------------------------------------------- charts
@@ -1186,12 +1204,12 @@ export function notifyTransitions(sessions) {
     if (workLoaded && before && before !== s.status) {
       if (s.status === 'waiting') {
         buzz('0,90,90,90,90,160');
-        if (bannerOptions().enabled) banner({ ai: s.tool, title: s.name, text: s.waitingFor || t('panel.needsInput'), sub: s.project });
+        if (bannerOptions().enabled) banner({ ai: s.tool, title: s.name, text: s.waitingFor || t('panel.needsInput'), sub: s.project, focus: { id: s.id, ai: s.tool } });
         else toast(s.waitingFor || t('panel.needsInput'), 'err', s.name);
       } else if (s.status === 'idle' && (before === 'busy' || before === 'shell')) {
         buzz('0,70,110,70');
         if (cfg.display?.finishToast !== false) {
-          if (bannerOptions().enabled) banner({ ai: s.tool, title: t('panel.sessionFinished', { name: s.title || s.name }), sub: s.project });
+          if (bannerOptions().enabled) banner({ ai: s.tool, title: t('panel.sessionFinished', { name: s.title || s.name }), sub: s.project, focus: { id: s.id, ai: s.tool } });
           else toast(t('panel.sessionFinished', { name: s.name }), 'ok');
         }
         finished++;
@@ -1426,7 +1444,12 @@ export function handleNotify(d) {
   if (d.wake && nightOn) { wakeUntil = Date.now() + 30_000; setNight(false); }
   undim();
   const o = bannerOptions();
-  if (o.enabled && (d.ai ? true : o.notes)) banner({ ai: typeof d.ai === 'string' ? d.ai.toLowerCase() : '', title: d.title || '', text: d.text || '', seconds: d.seconds });
+  if (o.enabled && (d.ai ? true : o.notes)) {
+    const ai = typeof d.ai === 'string' ? d.ai.toLowerCase() : '';
+    // the Open button: for a message that names an AI, a session id or a program (`window`, its process name)
+    const to = Object.fromEntries(Object.entries({ id: d.session, ai, window: d.window }).filter(([, v]) => typeof v === 'string' && v));
+    banner({ ai, title: d.title || '', text: d.text || '', seconds: d.seconds, focus: Object.keys(to).length ? to : null });
+  }
   else toast(d.text || '', level, d.title || '', d.seconds || 5);
   if (d.vibrate !== false) buzz(level === 'err' ? '0,90,90,90,90,160' : '0,70,110,70');
   D.notes.unshift({ title: d.title || '', text: d.text || '', level: d.level || 'info', at: Date.now() });

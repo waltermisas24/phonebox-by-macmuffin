@@ -1122,6 +1122,7 @@ nav a.on::before { color: var(--accent); }
 <script src="../panel/locale-zz-night.js"></script>
 <script src="../panel/i18n.js"></script>
 <script src="../panel/appearance.js"></script>
+<script src="../panel/ai-logos.js"></script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -3453,6 +3454,13 @@ function renderSideMenu() {
 const AI_LIST = [['claude', 'Claude', '✳', '#d97757'], ['codex', 'Codex', '◎', '#10a37f'], ['cursor', 'Cursor', '◆', '#22b8cf'], ['antigravity', 'Antigravity', '✦', '#38bdf8'],
   ['grok', 'Grok', '✶', '#e2e8f0'], ['opencode', 'OpenCode', '◈', '#8b5cf6'], ['other', 'PhoneBox', '●', '#475569']];
 let banSample = 'claude';
+// the brand's mark, or the plain glyph for other messages
+function bannerMark(id, glyph, size) {
+  const el = h('span', { style: { display: 'inline-flex', flex: 'none', fontSize: size + 'px', lineHeight: '1' } }, glyph);
+  const svg = window.aiLogo(id, size);
+  if (svg) el.innerHTML = svg;
+  return el;
+}
 function bannerPreview() {
   const o = cfg.banner, W = 420, H = 262, k = W / 1024, left = o.side === 'left';
   const [id, name, logo, fallback] = AI_LIST.find((a) => a[0] === banSample) || AI_LIST[0];
@@ -3462,10 +3470,11 @@ function bannerPreview() {
   return h('div', { style: { position: 'relative', width: W + 'px', maxWidth: '100%', height: H + 'px', margin: '0 auto', background: '#14181a', border: '1px solid var(--line)', borderRadius: '10px', overflow: 'hidden' } },
     o.enabled ? h('div', { style: { position: 'absolute', [left ? 'left' : 'right']: '0', top: `calc(${o.position}% - ${height * o.position / 100}px)`, width: o.width + '%', height: height + 'px', background: color,
       color: (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#10141a' : '#fff', borderRadius: left ? '0 11px 11px 0' : '11px 0 0 11px', display: 'flex', alignItems: 'center', gap: '8px', padding: '0 9px', boxSizing: 'border-box', overflow: 'hidden', whiteSpace: 'nowrap' } },
-      h('span', { style: { fontSize: height * .46 + 'px' } }, logo),
-      h('span', { style: { display: 'flex', flexDirection: 'column', minWidth: '0', lineHeight: '1.25' } },
+      h('span', { style: { display: 'grid', placeItems: 'center', flex: 'none', width: height * .76 + 'px', height: height * .76 + 'px', boxSizing: 'border-box', border: '2px solid currentColor', borderRadius: '50%' } }, bannerMark(id, logo, height * .42)),
+      h('span', { style: { display: 'flex', flexDirection: 'column', flex: '1', minWidth: '0', lineHeight: '1.25' } },
         h('span', { style: { fontSize: height * .12 + 'px', textTransform: 'uppercase', opacity: '.82' } }, name + ' · mi-proyecto'),
-        h('b', { style: { fontSize: height * .21 + 'px' } }, sl('Trabajo terminado', 'Work finished'))))
+        h('b', { style: { fontSize: height * .21 + 'px' } }, sl('Trabajo terminado', 'Work finished'))),
+      h('span', { style: { flex: 'none', fontSize: height * .15 + 'px', fontWeight: '700', border: '1px solid currentColor', borderRadius: '999px', padding: '3px 8px' } }, sl('Abrir', 'Open')))
       : h('span', { class: 'hint', style: { position: 'absolute', left: '50%', bottom: '10px', transform: 'translateX(-50%)' } }, sl('Aviso pequeño de siempre', 'The usual small message')));
 }
 function renderBanners() {
@@ -3488,7 +3497,7 @@ function renderBanners() {
     const input = h('input', { type: 'color', value: o.colors[id] || fallback, style: { width: '56px', height: '34px', padding: '2px' }, 'aria-label': name,
       oninput: (e) => { o.colors[id] = e.target.value; banSample = id; redraw(); } });
     return h('div', { class: 'row', style: { gap: '10px', alignItems: 'center', marginBottom: '8px' } }, input,
-      h('span', { style: { minWidth: '110px' } }, logo + ' ' + (id === 'other' ? sl('Otros avisos', 'Other messages') : name)),
+      h('span', { style: { display: 'flex', alignItems: 'center', gap: '7px', minWidth: '130px' } }, bannerMark(id, logo, 18), id === 'other' ? sl('Otros avisos', 'Other messages') : name),
       h('button', { class: 'btn sm', type: 'button', onclick: async () => {
         banSample = id; preview.replaceChildren(bannerPreview());
         const res = await fetch('/api/notify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ai: id, title: sl('Trabajo terminado', 'Work finished'), text: sl('Esto es una prueba', 'This is a test'), vibrate: false }) });

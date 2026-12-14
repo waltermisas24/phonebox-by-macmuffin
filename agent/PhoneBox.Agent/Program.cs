@@ -653,6 +653,17 @@ app.MapPost("/api/notify", async (HttpRequest req, PushStore push) =>
     return Results.Json(push.Emit("notify", payload));
 });
 
+// The window a banner came from, brought to the front (Windows): the session's own, else its tool's or `window`'s program.
+app.MapPost("/api/work/focus", (string? id, string? ai, string? window, SessionMonitor sessions) =>
+{
+#if WINDOWS
+    var session = id is null ? null : sessions.Snapshot().FirstOrDefault(s => s.Id == id);
+    return Results.Json(new { ok = SessionWindow.Focus(session?.Pid, session?.Tool ?? ai?.ToLowerInvariant(), window) });
+#else
+    return Results.Json(new { ok = false });
+#endif
+});
+
 // ?countdown=0 switches at once; otherwise the phone counts down like for a rule.
 app.MapPost("/api/goto/{page}", (string page, int? countdown, PushStore push) =>
     Results.Json(push.Emit("goto", JsonSerializer.SerializeToElement(new { page, countdown = countdown is { } c ? Math.Clamp(c, 0, 30) : (int?)null }))));
